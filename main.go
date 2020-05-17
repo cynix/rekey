@@ -19,14 +19,14 @@ func main() {
 	usage := fmt.Sprintf(`
 Usage:
   rekey token [--secret=SECRET] [--after=TIME] [--expires=TIME] UID SRC
-  rekey geli [--config=FILE] [--base=URL] [--token=TOKEN] [PROVIDER...]
+  rekey geli [--config=FILE] [--base=URL] [--token=TOKEN] [--index=N] [PROVIDER...]
   rekey root [--config=FILE] [--base=URL] [--token=TOKEN]
   rekey --help
   rekey --version
 
 Commands:
   token                Generate a token to use with the service.
-  geli                 Rekey geli providers.
+  geli                 Rekey GELI providers.
   root                 Rekey root password.
 
 Global Options:
@@ -48,7 +48,8 @@ geli/root Command Options:
                        load %s if it exists.
   --base=URL           API base endpoint to use instead of the default.
   --token=TOKEN        Token for submitting the new key.
-  PROVIDER             Glob patterns of geli providers to rekey. Relative
+  -i, --index=N        GELI key index to rekey.
+  PROVIDER             Glob patterns of GELI providers to rekey. Relative
                        paths are assumed to be under /dev.
 
 Date/Time:
