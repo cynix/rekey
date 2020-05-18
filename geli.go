@@ -34,7 +34,7 @@ func geliCommand(config Config) error {
 	}
 
 	for _, provider := range providers {
-		if err := p.Apply("geli", "setkey", "-n", fmt.Sprintf("%d", config.GELI.Index), provider); err != nil {
+		if err := p.Apply("geli", "setkey", "-J", "-", "-n", fmt.Sprintf("%d", config.GELI.Index), provider); err != nil {
 			return fmt.Errorf("failed to update password for %s: %v", provider, err)
 		}
 	}
