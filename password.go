@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/dchest/uniuri"
@@ -81,6 +82,7 @@ func (p *Password) Apply(command string, args ...string) error {
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, command, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 
 	in := bytes.Buffer{}
 	in.Write([]byte(fmt.Sprintf("%s\n%s\n", p.password, p.password)))
