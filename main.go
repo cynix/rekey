@@ -2,25 +2,20 @@ package main
 
 import (
 	"fmt"
-	"io/ioutil"
 	"os"
 
 	"github.com/docopt/docopt-go"
-	"gopkg.in/yaml.v2"
-)
-
-
-const (
-	defaultConfig = "/usr/local/etc/rekey.yaml"
 )
 
 
 func main() {
-	usage := fmt.Sprintf(`
+	usage := `
 Usage:
   rekey token [--secret=SECRET] [--after=TIME] [--expires=TIME] UID SRC
   rekey geli [--config=FILE] [--base=URL] [--token=TOKEN] [--index=N] [PROVIDER...]
   rekey root [--config=FILE] [--base=URL] [--token=TOKEN]
+  rekey post [--config=FILE] [--base=URL] [--token=TOKEN]
+  rekey view [--base=URL] [--key=KEY] [--count=N] SRC TYPE
   rekey --help
   rekey --version
 
@@ -28,12 +23,15 @@ Commands:
   token                Generate a token to use with the service.
   geli                 Rekey GELI providers.
   root                 Rekey root password.
+  view                 View stored passwords.
 
 Global Options:
   -h, --help           Display this help message and exit.
   --version            Display version and exit.
 
-token Comamnd Options:
+Comamnd Options:
+  Not all options are applicable to every command.
+
   -s, --secret=SECRET  The secret used for signing the token. Can also be
                        specified via the environment variable 'SECRET' or
                        entered when prompted.
@@ -42,15 +40,21 @@ token Comamnd Options:
   UID                  A unique user ID string.
   SRC                  Source for which this token may submit keys.
 
-geli/root Command Options:
   --config=FILE        Configuration file containing API endpoint, token,
-                       GELI providers, etc. If not specified, will try to
-                       load %s if it exists.
+                       GELI providers, etc. If not specified, the default
+                       location will be searched.
   --base=URL           API base endpoint to use instead of the default.
   --token=TOKEN        Token for submitting the new key.
   -i, --index=N        GELI key index to rekey.
   PROVIDER             Glob patterns of GELI providers to rekey. Relative
                        paths are assumed to be under /dev.
+
+  -k, --key=KEY        Base64-encoded private key to decrypt stored keys.
+                       Can also be specified via the environment variable
+                       'KEY' or entered when prompted.
+  -n, --count=N        Maximum number of keys to display.
+  SRC                  Name of the source to view.
+  TYPE                 'geli' or 'root'.
 
 Date/Time:
   Date/time for the --expires option can be specified in several ways:
@@ -60,10 +64,11 @@ Date/Time:
     y (year), m (month), w (week), d (day), or h (hour).
   * Unix epoch time: @1136239445
 
-Secret:
-  Supplying the secret with --secret is not secure. Instead, it should be
-  entered when prompted, or given in the environment variable 'SECRET'.
-`, defaultConfig)
+Security:
+  Supplying secrets with --secret or --key is insecure. Instead, they can
+  be entered in the terminal when prompted, or given in the corresponding
+  environment variables listed in the descriptions above.
+`
 
 	args, err := docopt.ParseArgs(usage, os.Args[1:], "1.0.0")
 
@@ -72,37 +77,32 @@ Secret:
 		os.Exit(1)
 	}
 
-	var config Config
-
-	cfg, _ := args.String("--config")
-
-	if len(cfg) == 0 && exists(defaultConfig) {
-		cfg = defaultConfig
-	}
-
-	if len(cfg) > 0 {
-		y, err := ioutil.ReadFile(cfg)
-
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "failed to load '%s': %v", cfg, err)
-			os.Exit(1)
-		}
-
-		if err := yaml.Unmarshal(y, &config); err != nil {
-			fmt.Fprintf(os.Stderr, "failed to load '%s': %v", cfg, err)
-		}
-	}
-
 	if args["token"].(bool) {
-		os.Exit(tokenCommand(args))
-	} else if args["geli"].(bool) {
-		os.Exit(geliCommand(args, config))
-	} else if args["root"].(bool) {
-		os.Exit(rootCommand(args, config))
-	}
-}
+		err = tokenCommand(args)
+	} else if args["view"].(bool) {
+		err = viewCommand(args)
+	} else {
+		err = func() error {
+			config, err := LoadConfig(args)
 
-func exists(filename string) bool {
-	s, err := os.Stat(filename)
-	return err == nil && !s.IsDir()
+			if err != nil {
+				return err
+			}
+
+			if args["geli"].(bool) {
+				return geliCommand(config)
+			} else if args["root"].(bool) {
+				return rootCommand(config)
+			} else if args["post"].(bool) {
+				return postCommand(config)
+			}
+
+			return fmt.Errorf("invalid command")
+		}()
+	}
+
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 }

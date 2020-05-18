@@ -5,24 +5,21 @@ import (
 	"fmt"
 	"os"
 	"strconv"
-	"syscall"
 	"time"
 
 	"github.com/docopt/docopt-go"
 	"gitlab.com/rucuriousyet/jwt"
-	"golang.org/x/crypto/ssh/terminal"
 )
 
 
-func tokenCommand(args docopt.Opts) int {
+func tokenCommand(args docopt.Opts) error {
 	var nbf, exp int64
 
 	if after, _ := args.String("--after"); len(after) > 0 {
 		if t, err := parseTimeSpec(after); err == nil {
 			nbf = t.Unix()
 		} else {
-			fmt.Fprintf(os.Stderr, "invalid date/time '%s': %v\n", after, err)
-			return 1
+			return fmt.Errorf("invalid date/time '%s': %v", after, err)
 		}
 	}
 
@@ -32,8 +29,7 @@ func tokenCommand(args docopt.Opts) int {
 		} else if t, err := parseTimeSpec(expires); err == nil {
 			exp = t.Unix()
 		} else {
-			fmt.Fprintf(os.Stderr, "invalid date/time '%s': %v\n", expires, err)
-			return 1
+			return fmt.Errorf("invalid date/time '%s': %v", expires, err)
 		}
 	}
 
@@ -43,28 +39,22 @@ func tokenCommand(args docopt.Opts) int {
 		secret = os.Getenv("SECRET")
 	}
 
-	if secret == "" && terminal.IsTerminal(int(syscall.Stdin)) {
-		fmt.Print("Secret: ")
-		sec, err := terminal.ReadPassword(int(syscall.Stdin))
-		fmt.Println()
-
+	if secret == "" {
+		s, err := SecureInput("Secret")
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "failed to read secret: %v\n", err)
-			return 1
+			return err
 		}
 
-		secret = string(sec[:])
+		secret = s
 	}
 
-	token, err := generate([]byte(secret), args["UID"].(string), args["SRC"].(string), nbf, exp)
-
+	token, err := generateToken([]byte(secret), args["UID"].(string), args["SRC"].(string), nbf, exp)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "failed to generate token:", err)
-		return 1
+		return err
 	}
 
 	fmt.Println(token)
-	return 0
+	return nil
 }
 
 func parseTimeSpec(spec string) (time.Time, error) {
@@ -96,7 +86,6 @@ func parseTimeSpec(spec string) (time.Time, error) {
 	}
 
 	num, err := strconv.Atoi(spec[1:len(spec)-1])
-
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -117,7 +106,7 @@ func parseTimeSpec(spec string) (time.Time, error) {
 	}
 }
 
-func generate(secret []byte, uid, src string, nbf, exp int64) (string, error) {
+func generateToken(secret []byte, uid, src string, nbf, exp int64) (string, error) {
 	if len(secret) == 0 {
 		return "", fmt.Errorf("no secret specified")
 	}
