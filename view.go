@@ -70,13 +70,13 @@ func viewCommand(args docopt.Opts) error {
 	copy(privateKey[:], pk)
 	curve25519.ScalarBaseMult(&publicKey, &privateKey)
 
-	passphrases, err := getList(u, src, typ)
+	passwords, err := getList(u, src, typ)
 	if err != nil {
 		return err
 	}
 
 	var timestamps []string
-	for k := range passphrases {
+	for k := range passwords {
 		timestamps = append(timestamps, k)
 	}
 	sort.Strings(timestamps)
@@ -90,14 +90,14 @@ func viewCommand(args docopt.Opts) error {
 	}
 
 	for _, t := range timestamps {
-		sealed, err := base64.StdEncoding.DecodeString(passphrases[t])
+		sealed, err := base64.StdEncoding.DecodeString(passwords[t])
 		if err != nil {
-			return fmt.Errorf("failed to decode passphrase at %s: %v", t, err)
+			return fmt.Errorf("failed to decode password at %s: %v", t, err)
 		}
 
-		passphrase, ok := box.OpenAnonymous([]byte(nil), sealed, &publicKey, &privateKey)
+		password, ok := box.OpenAnonymous([]byte(nil), sealed, &publicKey, &privateKey)
 		if !ok {
-			return fmt.Errorf("failed to decrypt passphrase at %s", t)
+			return fmt.Errorf("failed to decrypt password at %s", t)
 		}
 
 		epoch, err := strconv.ParseInt(t, 10, 64)
@@ -105,7 +105,7 @@ func viewCommand(args docopt.Opts) error {
 			return fmt.Errorf("failed to parse timestamp %s: %v", t, err)
 		}
 
-		fmt.Printf("%s  (%s)\n", string(passphrase), time.Unix(epoch, 0).Format(time.ANSIC))
+		fmt.Printf("%s  (%s)\n", string(password), time.Unix(epoch, 0).Format(time.ANSIC))
 	}
 
 	return nil

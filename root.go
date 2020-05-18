@@ -1,6 +1,20 @@
 package main
 
+import (
+	"fmt"
+	"os"
+)
+
 
 func rootCommand(config Config) error {
-	return nil
+	if os.Geteuid() != 0 {
+		return fmt.Errorf("not running as root: %d", os.Geteuid())
+	}
+
+	p, err := NewPassword("r", config)
+	if err != nil {
+		return err
+	}
+
+	return p.Apply("passwd")
 }

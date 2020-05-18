@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha1"
 	"encoding/base64"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -68,6 +70,28 @@ func NewPassword(typ string, config Config) (*Password, error) {
 
 	p.verified = true
 	return &p, nil
+}
+
+func (p *Password) Apply(command string, args ...string) error {
+	if !p.verified {
+		return fmt.Errorf("cannot apply an unverified password")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15 * time.Second)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, command, args...)
+
+	in := bytes.Buffer{}
+	in.Write([]byte(fmt.Sprintf("%s\n%s\n", p.password, p.password)))
+	cmd.Stdin = &in
+
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%v\n%s\n", err, string(out))
+	}
+
+	return nil
 }
 
 func getDecoded(base *url.URL, path string) ([]byte, error) {
