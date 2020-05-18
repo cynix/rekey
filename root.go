@@ -11,7 +11,7 @@ func rootCommand(config Config) error {
 		return fmt.Errorf("not running as root: %d", os.Geteuid())
 	}
 
-	p, err := NewPassword("r", config)
+	p, err := NewPassword("root", config)
 	if err != nil {
 		return err
 	}

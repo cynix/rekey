@@ -32,6 +32,15 @@ const (
 
 
 func NewPassword(typ string, config Config) (*Password, error) {
+	switch typ {
+	case "":
+		return nil, fmt.Errorf("no password type specified")
+	case "geli":
+		typ = "e"
+	case "root":
+		typ = "r"
+	}
+
 	hostname, err := os.Hostname()
 	if err != nil {
 		return nil, err

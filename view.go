@@ -27,7 +27,7 @@ func viewCommand(args docopt.Opts) error {
 	typ, _ := args.String("TYPE")
 	switch typ {
 	case "":
-		return fmt.Errorf("no type specified")
+		return fmt.Errorf("no password type specified")
 	case "geli":
 		typ = "e"
 	case "root":

@@ -18,8 +18,11 @@ type yamlURL struct {
 type Config struct {
 	Base yamlURL
 	Token string
-	Index int
-	Providers []string
+
+	GELI struct {
+		Index int
+		Providers []string
+	}
 }
 
 const (
@@ -70,11 +73,16 @@ func LoadConfig(args docopt.Opts) (c Config, err error) {
 	}
 
 	if index, err2 := args.Int("--index"); err2 == nil {
-		c.Index = index
+		if index != 0 && index != 1 {
+			err = fmt.Errorf("invalid GELI key index: %d", index)
+			return
+		}
+
+		c.GELI.Index = index
 	}
 
-	if v, ok := args["PROVIDER"].([]string); ok {
-		c.Providers = v
+	if v, ok := args["PROVIDER"].([]string); ok && len(v) > 0 {
+		c.GELI.Providers = v
 	}
 
 	return
