@@ -1,0 +1,26 @@
+#!/bin/sh
+#
+# PROVIDE: rekey
+# REQUIRE: FILESYSTEMS LOGIN
+# KEYWORD: nojail
+#
+
+. /etc/rc.subr
+
+name="rekey"
+rcvar="rekey_enable"
+
+load_rc_config "$name"
+
+: ${rekey_enable:="NO"}
+
+required_files="/usr/local/etc/rekey.yaml"
+start_cmd="_rekey_start"
+stop_cmd=":"
+
+_rekey_start()
+{
+	/usr/local/bin/rekey geli
+}
+
+run_rc_command "$1"
