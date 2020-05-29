@@ -8,6 +8,9 @@ import (
 )
 
 
+var Version string
+
+
 func main() {
 	usage := `
 Usage:
@@ -70,7 +73,7 @@ Security:
   environment variables listed in the descriptions above.
 `
 
-	args, err := docopt.ParseArgs(usage, os.Args[1:], "1.0.0")
+	args, err := docopt.ParseArgs(usage, os.Args[1:], Version)
 
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
