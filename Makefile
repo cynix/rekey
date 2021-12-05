@@ -1,8 +1,8 @@
 all: build
 
-build: build-darwin build-freebsd
+build: build-darwin-amd64 build-freebsd-amd64 build-freebsd-arm64
 
-clean: clean-darwin clean-freebsd
+clean: clean-darwin-amd64 clean-freebsd-amd64 build-freebsd-arm64
 
 .PHONY: all build clean
 
@@ -12,7 +12,7 @@ VERSION := $(shell echo $(VERSION) | sed 's/^v//')
 LDFLAGS=-ldflags "-X=main.Version=$(VERSION)"
 
 build-%:
-	GOOS=$* $(GOFLAGS) go build -o bin/$*/rekey $(LDFLAGS) .
+	env OSARCH=$* sh -c 'env GOOS=$${OSARCH%-*} GOARCH=$${OSARCH#*-} $(GOFLAGS) go build -o bin/$*/rekey $(LDFLAGS) .'
 
 clean-%:
 	rm bin/$*/rekey
