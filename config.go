@@ -9,26 +9,24 @@ import (
 	"github.com/goccy/go-yaml"
 )
 
-
 type yamlURL struct {
 	*url.URL
 }
 
 type Config struct {
-	Base yamlURL
+	Base  yamlURL
 	Token string
 
 	GELI struct {
-		Index int
+		Index     int
 		Providers []string
 	}
 }
 
 const (
 	defaultConfig = "/usr/local/etc/rekey.yaml"
-	defaultBase = "https://rekey-db.firebaseio.com"
+	defaultBase   = "https://rekey-db.firebaseio.com"
 )
-
 
 func LoadConfig(filename string) (c Config, err error) {
 	if filename == "" && exists(defaultConfig) {

@@ -8,7 +8,6 @@ import (
 	"golang.org/x/crypto/ssh/terminal"
 )
 
-
 func SecureInput(prompt string) (s string, err error) {
 	if terminal.IsTerminal(int(syscall.Stdin)) {
 		var b []byte

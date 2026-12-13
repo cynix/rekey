@@ -19,7 +19,6 @@ import (
 	"golang.org/x/crypto/nacl/box"
 )
 
-
 type Password struct {
 	password string
 	verified bool
@@ -29,7 +28,6 @@ const (
 	// '1' and 'l' removed to improve visual distinction
 	passwordChars = "023456789abcdefghijkmnopqrstuvwxyz"
 )
-
 
 func NewPassword(typ string, config Config) (*Password, error) {
 	switch typ {
@@ -87,7 +85,7 @@ func (p *Password) Apply(command string, args ...string) error {
 		return fmt.Errorf("cannot apply an unverified password")
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15 * time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, command, args...)

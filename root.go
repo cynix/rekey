@@ -5,7 +5,6 @@ import (
 	"os"
 )
 
-
 type rootCmd struct{}
 
 func (*rootCmd) Run(configFile string) error {

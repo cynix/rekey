@@ -11,7 +11,6 @@ import (
 	"time"
 )
 
-
 type geliCmd struct {
 	Index     string   `short:"i" placeholder:"N" help:"GELI key index to rekey."`
 	Providers []string `arg:"" optional:"" name:"provider" help:"GELI provider glob patterns. Relative paths are assumed to be under /dev."`
@@ -96,7 +95,7 @@ func activeProviders(patterns []string) ([]string, error) {
 
 	active := make([]string, 0, len(want))
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5 * time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, "geli", "status", "-s")

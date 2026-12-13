@@ -9,7 +9,6 @@ import (
 	"gitlab.com/rucuriousyet/jwt"
 )
 
-
 type tokenCmd struct {
 	Secret  string `short:"s" env:"SECRET" placeholder:"SECRET" help:"Signing secret. Prefer the ${env} environment variable or terminal prompt."`
 	After   string `short:"a" placeholder:"TIME" help:"Start of token validity. Use RFC3339, @UNIX, or a signed offset in years (y), months (m), weeks (w), days (d), or hours (h)."`
@@ -87,20 +86,20 @@ func parseTimeSpec(spec string) (time.Time, error) {
 		return time.Time{}, fmt.Errorf("invalid time offset sign '%c' (must be + or -)", spec[0])
 	}
 
-	num, err := strconv.Atoi(spec[1:len(spec)-1])
+	num, err := strconv.Atoi(spec[1 : len(spec)-1])
 	if err != nil {
 		return time.Time{}, err
 	}
 
 	switch spec[len(spec)-1] {
 	case 'y':
-		return time.Now().AddDate(sign * num, 0, 0), nil
+		return time.Now().AddDate(sign*num, 0, 0), nil
 	case 'm':
-		return time.Now().AddDate(0, sign * num, 0), nil
+		return time.Now().AddDate(0, sign*num, 0), nil
 	case 'w':
-		return time.Now().AddDate(0, 0, sign * num * 7), nil
+		return time.Now().AddDate(0, 0, sign*num*7), nil
 	case 'd':
-		return time.Now().AddDate(0, 0, sign * num), nil
+		return time.Now().AddDate(0, 0, sign*num), nil
 	case 'h':
 		return time.Now().Add(time.Duration(num) * time.Hour), nil
 	default:
@@ -126,7 +125,7 @@ func generateToken(secret []byte, uid, src string, nbf, exp int64) (string, erro
 	}
 
 	claims := map[string]interface{}{
-		"v": 0,
+		"v":   0,
 		"iat": time.Now().UTC().Unix(),
 	}
 

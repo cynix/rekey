@@ -15,7 +15,6 @@ import (
 	"golang.org/x/crypto/nacl/box"
 )
 
-
 type viewCmd struct {
 	Key   string `short:"k" env:"KEY" placeholder:"KEY" help:"Base64-encoded private key. Prefer the ${env} environment variable or terminal prompt."`
 	Count string `short:"n" placeholder:"N" help:"Maximum number of keys to display."`
