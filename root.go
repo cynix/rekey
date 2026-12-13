@@ -6,7 +6,14 @@ import (
 )
 
 
-func rootCommand(config Config) error {
+type rootCmd struct{}
+
+func (*rootCmd) Run(configFile string) error {
+	config, err := loadSubmissionConfig(configFile)
+	if err != nil {
+		return err
+	}
+
 	if os.Geteuid() != 0 {
 		return fmt.Errorf("not running as root: %d", os.Geteuid())
 	}

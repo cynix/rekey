@@ -26,7 +26,7 @@ archives:
     builds_info:
       owner: root
       group: root
-      mtime: "{{ .CommitTimestamp }}"
+      mtime: "{{ .CommitDate }}"
     wrap_in_directory: false
 
 release:

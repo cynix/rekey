@@ -6,8 +6,7 @@ import (
 	"net/url"
 	"os"
 
-	"github.com/docopt/docopt-go"
-	"gopkg.in/yaml.v2"
+	"github.com/goccy/go-yaml"
 )
 
 
@@ -31,9 +30,7 @@ const (
 )
 
 
-func LoadConfig(args docopt.Opts) (c Config, err error) {
-	filename, _ := args.String("--config")
-
+func LoadConfig(filename string) (c Config, err error) {
 	if filename == "" && exists(defaultConfig) {
 		filename = defaultConfig
 	}
@@ -51,41 +48,21 @@ func LoadConfig(args docopt.Opts) (c Config, err error) {
 		}
 	}
 
-	if base, _ := args.String("--base"); base != "" {
-		if c.Base.URL, err = url.Parse(base); err != nil {
-			return
-		}
-	}
-
 	if c.Base.URL == nil {
 		if c.Base.URL, err = url.Parse(defaultBase); err != nil {
 			return
 		}
 	}
 
-	if token, _ := args.String("--token"); token != "" {
-		c.Token = token
-	}
-
-	if c.Token == "" {
-		err = fmt.Errorf("no token provided")
-		return
-	}
-
-	if index, err2 := args.Int("--index"); err2 == nil {
-		if index != 0 && index != 1 {
-			err = fmt.Errorf("invalid GELI key index: %d", index)
-			return
-		}
-
-		c.GELI.Index = index
-	}
-
-	if v, ok := args["PROVIDER"].([]string); ok && len(v) > 0 {
-		c.GELI.Providers = v
-	}
-
 	return
+}
+
+func loadSubmissionConfig(filename string) (Config, error) {
+	config, err := LoadConfig(filename)
+	if err == nil && config.Token == "" {
+		err = fmt.Errorf("no token provided")
+	}
+	return config, err
 }
 
 func exists(filename string) bool {

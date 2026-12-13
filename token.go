@@ -3,19 +3,25 @@ package main
 import (
 	"crypto/sha1"
 	"fmt"
-	"os"
 	"strconv"
 	"time"
 
-	"github.com/docopt/docopt-go"
 	"gitlab.com/rucuriousyet/jwt"
 )
 
 
-func tokenCommand(args docopt.Opts) error {
+type tokenCmd struct {
+	Secret  string `short:"s" env:"SECRET" placeholder:"SECRET" help:"Signing secret. Prefer the ${env} environment variable or terminal prompt."`
+	After   string `short:"a" placeholder:"TIME" help:"Start of token validity. Use RFC3339, @UNIX, or a signed offset in years (y), months (m), weeks (w), days (d), or hours (h)."`
+	Expires string `short:"e" placeholder:"TIME" help:"End of token validity. Accepts the same formats as --after, or never."`
+	UID     string `arg:"" help:"A unique user ID string."`
+	Src     string `arg:"" help:"Source for which this token may submit keys."`
+}
+
+func (args *tokenCmd) Run() error {
 	var nbf, exp int64
 
-	if after, _ := args.String("--after"); len(after) > 0 {
+	if after := args.After; after != "" {
 		if t, err := parseTimeSpec(after); err == nil {
 			nbf = t.Unix()
 		} else {
@@ -23,7 +29,7 @@ func tokenCommand(args docopt.Opts) error {
 		}
 	}
 
-	if expires, _ := args.String("--expires"); len(expires) > 0 {
+	if expires := args.Expires; expires != "" {
 		if expires == "never" {
 			exp = int64(^uint64(0) >> 29) // pretty far in the future
 		} else if t, err := parseTimeSpec(expires); err == nil {
@@ -33,11 +39,7 @@ func tokenCommand(args docopt.Opts) error {
 		}
 	}
 
-	secret, _ := args.String("--secret")
-
-	if secret == "" {
-		secret = os.Getenv("SECRET")
-	}
+	secret := args.Secret
 
 	if secret == "" {
 		s, err := SecureInput("Secret")
@@ -48,7 +50,7 @@ func tokenCommand(args docopt.Opts) error {
 		secret = s
 	}
 
-	token, err := generateToken([]byte(secret), args["UID"].(string), args["SRC"].(string), nbf, exp)
+	token, err := generateToken([]byte(secret), args.UID, args.Src, nbf, exp)
 	if err != nil {
 		return err
 	}

@@ -7,24 +7,29 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"sort"
 	"strconv"
 	"time"
 
-	"github.com/docopt/docopt-go"
 	"golang.org/x/crypto/curve25519"
 	"golang.org/x/crypto/nacl/box"
 )
 
 
-func viewCommand(args docopt.Opts) error {
-	src, _ := args.String("SRC")
+type viewCmd struct {
+	Key   string `short:"k" env:"KEY" placeholder:"KEY" help:"Base64-encoded private key. Prefer the ${env} environment variable or terminal prompt."`
+	Count string `short:"n" placeholder:"N" help:"Maximum number of keys to display."`
+	Src   string `arg:"" help:"Name of the source to view."`
+	Type  string `arg:"" help:"Password type, such as geli or root."`
+}
+
+func (args *viewCmd) Run(configFile string) error {
+	src := args.Src
 	if src == "" {
 		return fmt.Errorf("no src specified")
 	}
 
-	typ, _ := args.String("TYPE")
+	typ := args.Type
 	switch typ {
 	case "":
 		return fmt.Errorf("no password type specified")
@@ -34,21 +39,12 @@ func viewCommand(args docopt.Opts) error {
 		typ = "r"
 	}
 
-	base, _ := args.String("--base")
-	if base == "" {
-		base = defaultBase
-	}
-
-	u, err := url.Parse(base)
+	config, err := LoadConfig(configFile)
 	if err != nil {
 		return err
 	}
 
-	k, _ := args.String("--key")
-
-	if k == "" {
-		k = os.Getenv("KEY")
-	}
+	k := args.Key
 
 	if k == "" {
 		var err error
@@ -70,7 +66,7 @@ func viewCommand(args docopt.Opts) error {
 	copy(privateKey[:], pk)
 	curve25519.ScalarBaseMult(&publicKey, &privateKey)
 
-	passwords, err := getList(u, src, typ)
+	passwords, err := getList(config.Base.URL, src, typ)
 	if err != nil {
 		return err
 	}
@@ -81,7 +77,7 @@ func viewCommand(args docopt.Opts) error {
 	}
 	sort.Strings(timestamps)
 
-	if count, err := args.Int("--count"); err == nil {
+	if count, err := strconv.Atoi(args.Count); err == nil {
 		if count > len(timestamps) {
 			count = len(timestamps)
 		}

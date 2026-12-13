@@ -6,12 +6,34 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
 
 
-func geliCommand(config Config) error {
+type geliCmd struct {
+	Index     string   `short:"i" placeholder:"N" help:"GELI key index to rekey."`
+	Providers []string `arg:"" optional:"" name:"provider" help:"GELI provider glob patterns. Relative paths are assumed to be under /dev."`
+}
+
+func (args *geliCmd) Run(configFile string) error {
+	config, err := loadSubmissionConfig(configFile)
+	if err != nil {
+		return err
+	}
+
+	if index, err := strconv.Atoi(args.Index); err == nil {
+		if index != 0 && index != 1 {
+			return fmt.Errorf("invalid GELI key index: %d", index)
+		}
+		config.GELI.Index = index
+	}
+
+	if len(args.Providers) > 0 {
+		config.GELI.Providers = args.Providers
+	}
+
 	if os.Geteuid() != 0 {
 		return fmt.Errorf("not running as root: %d", os.Geteuid())
 	}
