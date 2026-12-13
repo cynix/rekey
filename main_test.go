@@ -28,18 +28,24 @@ func parseTestCLI(t *testing.T, args ...string) (*cliOptions, *kong.Context) {
 }
 
 func TestCLIConfigFlag(t *testing.T) {
-	missing := filepath.Join(t.TempDir(), "missing.yaml")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	missing := filepath.Join(home, "missing.yaml")
 
-	for _, command := range []string{"geli", "root", "post", "view"} {
+	for _, command := range []string{"enroll", "revoke", "geli", "root", "post", "view"} {
 		t.Run(command, func(t *testing.T) {
 			var positional []string
-			if command == "view" {
+
+			switch command {
+			case "enroll", "revoke":
+				positional = []string{"test-source"}
+			case "view":
 				positional = []string{"test-source", "root"}
 			}
 
 			for _, flags := range [][]string{
 				{"--config", missing, command},
-				{command, "--config=" + missing},
+				{command, "--config=~/missing.yaml"},
 			} {
 				options, ctx := parseTestCLI(t, slices.Concat(flags, positional)...)
 
@@ -54,36 +60,74 @@ func TestCLIConfigFlag(t *testing.T) {
 	}
 }
 
-func TestCLICredentialDefaults(t *testing.T) {
-	t.Setenv("SECRET", "test-secret")
-	t.Setenv("KEY", "test-key")
+func TestCLIEnrollDefaultConfig(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	options, ctx := parseTestCLI(t, "enroll", "nas01")
+	filename := filepath.Join(home, ".config", "rekey", "enroll.yaml")
 
-	for _, tt := range []struct {
-		name, command, flag, want string
-	}{
-		{"secret from environment", "token", "", "test-secret"},
-		{"secret from flag", "token", "--secret=override", "override"},
-		{"empty secret flag", "token", "--secret=", ""},
-		{"key from environment", "view", "", "test-key"},
-		{"key from flag", "view", "--key=override", "override"},
-		{"empty key flag", "view", "--key=", ""},
+	var pathErr *os.PathError
+
+	if err := ctx.Run(options.Config); !errors.As(err, &pathErr) || pathErr.Path != filename || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("enroll error = %v, want missing default config at %q", err, filename)
+	}
+}
+
+func TestCLIViewOptions(t *testing.T) {
+	options, _ := parseTestCLI(t, "view", "--identity=identity.txt", "test-source", "geli")
+	if options.View.Identity == nil || *options.View.Identity != "identity.txt" || options.View.Count != nil {
+		t.Error("unexpected view options")
+	}
+}
+
+func TestCLIGELIIndex(t *testing.T) {
+	options, _ := parseTestCLI(t, "geli", "--index", "1")
+	if options.Geli.Index == nil || *options.Geli.Index != 1 {
+		t.Fatal("GELI index did not parse as an integer")
+	}
+}
+
+func TestCLIViewDefaultConfig(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	options, ctx := parseTestCLI(t, "view", "nas01", "root")
+	filename := filepath.Join(home, ".config", "rekey", "view.yaml")
+
+	var pathErr *os.PathError
+
+	if err := ctx.Run(options.Config); !errors.As(err, &pathErr) || pathErr.Path != filename || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("view error = %v, want missing default config at %q", err, filename)
+	}
+
+	if err := os.MkdirAll(filepath.Dir(filename), 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	config := `
+encryption:
+  age:
+    identity: ~/configured.txt
+storage:
+  firestore:
+    project: test-project
+`
+
+	if err := os.WriteFile(filename, []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := ctx.Run(options.Config); !errors.As(err, &pathErr) || pathErr.Path != filepath.Join(home, "configured.txt") || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("view error = %v, want missing configured identity under %s", err, home)
+	}
+
+	for _, tt := range []struct{ flag, path string }{
+		{"override.txt", "override.txt"},
+		{"~/override.txt", filepath.Join(home, "override.txt")},
 	} {
-		t.Run(tt.name, func(t *testing.T) {
-			args := []string{tt.command, "test-source", "root"}
-			if tt.flag != "" {
-				args = append(args, tt.flag)
-			}
+		options, ctx = parseTestCLI(t, "view", "--identity", tt.flag, "nas01", "root")
 
-			options, _ := parseTestCLI(t, args...)
-
-			value := options.Token.Secret
-			if tt.command == "view" {
-				value = options.View.Key
-			}
-
-			if value != tt.want {
-				t.Error("credential did not match the expected fixture value")
-			}
-		})
+		if err := ctx.Run(options.Config); !errors.As(err, &pathErr) || pathErr.Path != tt.path || !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("view error = %v, want missing identity override at %q", err, tt.path)
+		}
 	}
 }

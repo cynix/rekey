@@ -1,7 +1,8 @@
 package main
 
 import (
-	"fmt"
+	"context"
+	"os"
 )
 
 type postCmd struct{}
@@ -12,11 +13,12 @@ func (*postCmd) Run(configFile string) error {
 		return err
 	}
 
-	p, err := NewPassword("p", config)
+	rotation, err := config.NewRotation()
 	if err != nil {
 		return err
 	}
 
-	fmt.Println(p.password)
-	return nil
+	return rotation.Run(context.Background(), "post", func(applier Applier) error {
+		return applier.Print(os.Stdout)
+	})
 }

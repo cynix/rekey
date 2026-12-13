@@ -6,8 +6,9 @@ var Version string
 
 type cliOptions struct {
 	Version kong.VersionFlag `help:"Display version and exit."`
-	Config  string           `placeholder:"FILE" help:"Configuration file. Searches the default location if omitted."`
-	Token   tokenCmd         `cmd:"" help:"Generate a token to use with the service."`
+	Config  string           `placeholder:"FILE" help:"Configuration file. Uses the default location if omitted."`
+	Enroll  enrollCmd        `cmd:"" help:"Enroll a host or viewer and print its storage credentials."`
+	Revoke  revokeCmd        `cmd:"" help:"Revoke storage credentials for a host or viewer."`
 	Geli    geliCmd          `cmd:"" help:"Rekey GELI providers."`
 	Root    rootCmd          `cmd:"" help:"Rekey the root password."`
 	Post    postCmd          `cmd:"" help:"Generate and post a password."`

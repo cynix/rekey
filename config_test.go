@@ -1,11 +1,14 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"filippo.io/age"
 )
 
 func writeTestConfig(t *testing.T, contents string) string {
@@ -20,47 +23,42 @@ func writeTestConfig(t *testing.T, contents string) string {
 	return filename
 }
 
-func TestLoadConfig(t *testing.T) {
-	filename := writeTestConfig(t, `---
-base: https://example.com/api
-token: test-token
+const testHostID = "nas01"
+
+func testSubmissionConfig(t *testing.T) string {
+	t.Helper()
+
+	identity, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return fmt.Sprintf(`
+encryption:
+  age:
+    recipients: [%s]
+storage:
+  firestore:
+    project: test-project
+    api_key: test-web-api
+    refresh_token: fixture-refresh
 geli:
   index: 1
   providers: [ada0, ada1]
-`)
-
-	config, err := loadSubmissionConfig(filename)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if config.Base.URL == nil || config.Base.String() != "https://example.com/api" {
-		t.Errorf("base = %v, want https://example.com/api", config.Base.URL)
-	}
-
-	if config.Token != "test-token" {
-		t.Error("submission token was not loaded")
-	}
-
-	if config.GELI.Index != 1 || !slices.Equal(config.GELI.Providers, []string{"ada0", "ada1"}) {
-		t.Errorf("unexpected GELI settings: %+v", config.GELI)
-	}
+`, identity.Recipient())
 }
 
-func TestLoadConfigWithoutCredentials(t *testing.T) {
-	filename := writeTestConfig(t, "base: null\n")
-
-	config, err := LoadConfig(filename)
+func TestLoadConfig(t *testing.T) {
+	config, err := loadSubmissionConfig(writeTestConfig(t, testSubmissionConfig(t)))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if config.Base.URL == nil || config.Base.String() != defaultBase {
-		t.Errorf("base = %v, want %s", config.Base.URL, defaultBase)
+	if config.Storage.Firestore.Project != "test-project" || config.Storage.Firestore.RefreshToken != "fixture-refresh" {
+		t.Error("submission settings were not loaded")
 	}
-
-	if _, err := loadSubmissionConfig(filename); err == nil || err.Error() != "no token provided" {
-		t.Errorf("submission error = %v, want no token provided", err)
+	if config.GELI.Index != 1 || !slices.Equal(config.GELI.Providers, []string{"ada0", "ada1"}) {
+		t.Errorf("unexpected GELI settings: %+v", config.GELI)
 	}
 }
 
@@ -68,14 +66,55 @@ func TestLoadConfigRejectsInvalidInput(t *testing.T) {
 	for _, tt := range []struct {
 		name, contents, wantError string
 	}{
-		{"duplicate key", "token: first\ntoken: second\n", `mapping key "token" already defined`},
+		{"duplicate key", "storage: {}\nstorage: {}\n", `mapping key "storage" already defined`},
 		{"duplicate nested key", "geli:\n  index: 0\n  index: 1\n", `mapping key "index" already defined`},
-		{"invalid URL", "base: 'https://example.com/%zz'\n", "invalid URL escape"},
+		{"unknown key", "storage:\n  firestore:\n    projcet: test-project\n", `unknown field "projcet"`},
+		{"unknown encryption scheme", "encryption:\n  unknown: {}\nstorage:\n  firestore:\n    project: test-project\n", `unknown field "unknown"`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := LoadConfig(writeTestConfig(t, tt.contents))
 			if err == nil || !strings.Contains(err.Error(), tt.wantError) {
 				t.Errorf("LoadConfig error = %v, want %q", err, tt.wantError)
+			}
+		})
+	}
+}
+
+func TestValidateHostName(t *testing.T) {
+	for _, name := range []string{"nas01", "nas-01.example", "1_nas", strings.Repeat("a", 128)} {
+		if err := validateHostName(name); err != nil {
+			t.Errorf("rejected host name %q: %v", name, err)
+		}
+	}
+
+	for _, name := range []string{"", "NAS01", "nas/01", ".", "_nas", strings.Repeat("a", 129)} {
+		if err := validateHostName(name); err == nil {
+			t.Errorf("accepted invalid host name %q", name)
+		}
+	}
+}
+
+func TestSubmissionRejectsInvalidRecipients(t *testing.T) {
+	classic, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tt := range []struct {
+		name       string
+		recipients []string
+		want       string
+	}{
+		{"empty list", nil, "must contain at least one recipient"},
+		{"classical recipient", []string{classic.Recipient().String()}, "must be a native post-quantum age recipient"},
+		{"malformed tagged recipient", []string{"age1tagpq1invalid"}, "is an invalid age public key"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var config EncryptionConfig
+			config.Age.Recipients = tt.recipients
+
+			if _, err := config.Encryptor(); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("age recipients error = %v, want %q", err, tt.want)
 			}
 		})
 	}

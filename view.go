@@ -1,134 +1,151 @@
 package main
 
 import (
-	"crypto/sha1"
-	"encoding/base64"
-	"encoding/json"
+	"context"
+	"errors"
 	"fmt"
-	"net/http"
-	"net/url"
-	"sort"
-	"strconv"
+	"os"
+	"slices"
+	"strings"
 	"time"
-
-	"golang.org/x/crypto/curve25519"
-	"golang.org/x/crypto/nacl/box"
 )
 
 type viewCmd struct {
-	Key   string `short:"k" env:"KEY" placeholder:"KEY" help:"Base64-encoded private key. Prefer the ${env} environment variable or terminal prompt."`
-	Count string `short:"n" placeholder:"N" help:"Maximum number of keys to display."`
-	Src   string `arg:"" help:"Name of the source to view."`
-	Type  string `arg:"" help:"Password type, such as geli or root."`
+	Identity *string `placeholder:"FILE" help:"Age identity file. Uses the configured identity if omitted."`
+	Count    *int32  `short:"n" placeholder:"N" help:"Number of recent rotations to show. By default, show up to two recent rotations and any needed confirmed fallback."`
+	Src      string  `arg:"" help:"Stable host name."`
+	Type     string  `arg:"" enum:"root,post,geli" help:"Credential type: root, post, or geli."`
 }
 
 func (args *viewCmd) Run(configFile string) error {
-	src := args.Src
-	if src == "" {
-		return fmt.Errorf("no src specified")
+	if args.Count != nil && *args.Count < 1 {
+		return fmt.Errorf("invalid rotation count %d", *args.Count)
 	}
 
-	typ := args.Type
-	switch typ {
-	case "":
-		return fmt.Errorf("no password type specified")
-	case "geli":
-		typ = "e"
-	case "root":
-		typ = "r"
-	}
-
-	config, err := LoadConfig(configFile)
+	config, err := loadOperatorConfig(configFile, "view.yaml")
 	if err != nil {
 		return err
 	}
 
-	k := args.Key
+	if args.Identity != nil {
+		config.Encryption.Age.Identity = *args.Identity
+	}
 
-	if k == "" {
-		var err error
-		k, err = SecureInput("Key")
-		if err != nil {
+	if err := validateHostName(args.Src); err != nil {
+		return err
+	}
+
+	decryptor, err := config.Encryption.Decryptor()
+	if err != nil {
+		return err
+	}
+
+	ctx := context.Background()
+	stores, err := config.Storage.Reader(ctx)
+	if err != nil {
+		if len(stores) == 0 {
 			return err
 		}
+
+		fmt.Fprintln(os.Stderr, err)
 	}
 
-	pk, err := base64.StdEncoding.DecodeString(k)
+	return args.display(ctx, stores, args.Src, decryptor)
+}
+
+func (args *viewCmd) display(ctx context.Context, stores RotationStores, host string, decryptor Decryptor) error {
+	count := 2
+	if args.Count != nil {
+		count = int(*args.Count)
+	}
+
+	records, err := stores.Latest(ctx, host, args.Type, count, false)
 	if err != nil {
-		return fmt.Errorf("failed to decode private key: %v", err)
-	}
-	if len(pk) != 32 {
-		return fmt.Errorf("invalid private key")
+		if len(records) == 0 {
+			return err
+		}
+
+		fmt.Fprintln(os.Stderr, err)
 	}
 
-	var privateKey, publicKey [32]byte
-	copy(privateKey[:], pk)
-	curve25519.ScalarBaseMult(&publicKey, &privateKey)
+	var errs []error
 
-	passwords, err := getList(config.Base.URL, src, typ)
+	if args.Count == nil && needsConfirmedFallback(records) {
+		confirmed, err := stores.Latest(ctx, host, args.Type, 1, true)
+		if err != nil && len(confirmed) == 0 {
+			errs = append(errs, fmt.Errorf("find latest confirmed rotation: %w", err))
+		} else if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+
+		if len(confirmed) != 0 && confirmed[0].ID < records[len(records)-1].ID {
+			records = append(records, confirmed...)
+		}
+	}
+
+	var batch []decryptionResult
+
+	if args.Count != nil && len(records) > 1 {
+		ciphertexts := make([][]byte, len(records))
+
+		for i, record := range records {
+			ciphertexts[i] = record.Ciphertext
+		}
+
+		batch = decryptor.DecryptBatch(ctx, ciphertexts)
+	}
+
+	var confirmedID string
+
+	for i, record := range records {
+		if confirmedID != "" && record.ID != confirmedID {
+			break
+		}
+
+		err := printRotation(record, func() (string, error) {
+			if batch != nil {
+				return batch[i].plaintext, batch[i].err
+			}
+
+			return decryptor.Decrypt(record.Ciphertext)
+		})
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+
+		if args.Count == nil && record.Confirmed {
+			confirmedID = record.ID
+		}
+	}
+
+	return errors.Join(errs...)
+}
+
+func needsConfirmedFallback(records []RotationCandidate) bool {
+	if len(records) < 2 || records[0].ID == records[len(records)-1].ID {
+		return false
+	}
+
+	return !slices.ContainsFunc(records, func(r RotationCandidate) bool { return r.Confirmed })
+}
+
+func printRotation(record RotationCandidate, decrypt func() (string, error)) error {
+	stamp, err := record.Timestamp()
 	if err != nil {
 		return err
 	}
 
-	var timestamps []string
-	for k := range passwords {
-		timestamps = append(timestamps, k)
-	}
-	sort.Strings(timestamps)
-
-	if count, err := strconv.Atoi(args.Count); err == nil {
-		if count > len(timestamps) {
-			count = len(timestamps)
-		}
-
-		timestamps = timestamps[len(timestamps)-count:]
-	}
-
-	for _, t := range timestamps {
-		sealed, err := base64.StdEncoding.DecodeString(passwords[t])
-		if err != nil {
-			return fmt.Errorf("failed to decode password at %s: %v", t, err)
-		}
-
-		password, ok := box.OpenAnonymous([]byte(nil), sealed, &publicKey, &privateKey)
-		if !ok {
-			return fmt.Errorf("failed to decrypt password at %s", t)
-		}
-
-		epoch, err := strconv.ParseInt(t, 10, 64)
-		if err != nil {
-			return fmt.Errorf("failed to parse timestamp %s: %v", t, err)
-		}
-
-		fmt.Printf("%s  (%s)\n", string(password), time.Unix(epoch, 0).Format(time.ANSIC))
-	}
-
-	return nil
-}
-
-func getList(base *url.URL, src, typ string) (map[string]string, error) {
-	path := fmt.Sprintf("/src/%x/%s.json", sha1.Sum([]byte(src)), typ)
-	u, err := base.Parse(path)
+	password, err := decrypt()
 	if err != nil {
-		return nil, err
+		return fmt.Errorf("failed to decrypt rotation %s: %w", record.ID, err)
 	}
 
-	resp, err := http.Get(u.String())
-	if err != nil {
-		return nil, err
+	status := "pending"
+	if record.Confirmed {
+		status = "confirmed"
 	}
 
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GET %s: HTTP %d", path, resp.StatusCode)
-	}
-
-	var m map[string]string
-
-	if err := json.NewDecoder(resp.Body).Decode(&m); err != nil {
-		return nil, err
-	}
-
-	return m, nil
+	_, err = fmt.Printf("%s  (%s, %s, %s)\n", password, stamp.Format(time.RFC3339Nano), status, strings.Join(record.Backends, "/"))
+	return err
 }

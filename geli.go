@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,7 +13,7 @@ import (
 )
 
 type geliCmd struct {
-	Index     string   `short:"i" placeholder:"N" help:"GELI key index to rekey."`
+	Index     *int     `short:"i" placeholder:"N" help:"GELI key index to rekey."`
 	Providers []string `arg:"" optional:"" name:"provider" help:"GELI provider glob patterns. Relative paths are assumed to be under /dev."`
 }
 
@@ -22,11 +23,8 @@ func (args *geliCmd) Run(configFile string) error {
 		return err
 	}
 
-	if index, err := strconv.Atoi(args.Index); err == nil {
-		if index != 0 && index != 1 {
-			return fmt.Errorf("invalid GELI key index: %d", index)
-		}
-		config.GELI.Index = index
+	if args.Index != nil {
+		config.GELI.Index = *args.Index
 	}
 
 	if len(args.Providers) > 0 {
@@ -49,18 +47,27 @@ func (args *geliCmd) Run(configFile string) error {
 		return fmt.Errorf("GELI config did not match any active providers")
 	}
 
-	p, err := NewPassword("geli", config)
+	rotation, err := config.NewRotation()
 	if err != nil {
 		return err
 	}
 
+	return rotation.RunWithLock(context.Background(), "geli", func(applier Applier) error {
+		return applyGELI(applier, providers, config.GELI.Index)
+	})
+}
+
+func applyGELI(applier Applier, providers []string, index int) error {
+	slot := strconv.Itoa(index)
+	var errs []error
+
 	for _, provider := range providers {
-		if err := p.Apply("geli", "setkey", "-J", "-", "-n", fmt.Sprintf("%d", config.GELI.Index), provider); err != nil {
-			return fmt.Errorf("failed to update password for %s: %v", provider, err)
+		if err := applier.ViaStdin("geli", "setkey", "-J", "-", "-n", slot, provider); err != nil {
+			errs = append(errs, fmt.Errorf("provider %s slot %s: %w", provider, slot, err))
 		}
 	}
 
-	return nil
+	return errors.Join(errs...)
 }
 
 func activeProviders(patterns []string) ([]string, error) {
@@ -115,7 +122,7 @@ func activeProviders(patterns []string) ([]string, error) {
 			continue
 		}
 
-		provider := strings.TrimSuffix(p[0], ".eli")
+		provider := strings.TrimSuffix(strings.TrimSpace(p[0]), ".eli")
 		if _, ok := want[provider]; ok {
 			active = append(active, provider)
 		}

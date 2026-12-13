@@ -1,0 +1,28 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /hosts/{host}/rotations/{rotation} {
+      function viewer() {
+        return request.auth != null && request.auth.uid.matches('viewer:.*');
+      }
+
+      function ownHost() {
+        return request.auth != null && request.auth.uid == host && !viewer();
+      }
+
+      allow get: if ownHost() || viewer();
+      allow list: if viewer();
+      allow create: if ownHost()
+        && request.resource.data.keys().hasOnly(['id', 'kind', 'ciphertext', 'confirmed'])
+        && request.resource.data.id == rotation
+        && request.resource.data.kind is string
+        && request.resource.data.kind.size() > 0
+        && request.resource.data.ciphertext is bytes
+        && request.resource.data.ciphertext.size() > 0
+        && request.resource.data.confirmed == false;
+      allow update: if ownHost()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['confirmed'])
+        && request.resource.data.confirmed == true;
+    }
+  }
+}

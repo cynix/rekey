@@ -2,78 +2,93 @@ package main
 
 import (
 	"fmt"
-	"io/ioutil"
-	"net/url"
 	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
 
 	"github.com/goccy/go-yaml"
 )
 
-type yamlURL struct {
-	*url.URL
-}
-
 type Config struct {
-	Base  yamlURL
-	Token string
-
-	GELI struct {
-		Index     int
-		Providers []string
-	}
+	Encryption EncryptionConfig `yaml:"encryption,omitempty"`
+	Storage    StorageConfig    `yaml:"storage"`
+	GELI       struct {
+		Index     int      `yaml:"index,omitempty"`
+		Providers []string `yaml:"providers,omitempty"`
+	} `yaml:"geli,omitempty"`
 }
 
-const (
-	defaultConfig = "/usr/local/etc/rekey.yaml"
-	defaultBase   = "https://rekey-db.firebaseio.com"
-)
+const defaultConfig = "/usr/local/etc/rekey.yaml"
 
-func LoadConfig(filename string) (c Config, err error) {
-	if filename == "" && exists(defaultConfig) {
+var hostNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,127}$`)
+
+func LoadConfig(filename string) (Config, error) {
+	if filename == "" {
 		filename = defaultConfig
 	}
 
-	if filename != "" {
-		var b []byte
-		b, err = ioutil.ReadFile(filename)
+	filename, err := expandHomePath(filename)
+	if err != nil {
+		return Config{}, err
+	}
 
+	data, err := os.ReadFile(filename)
+	if err != nil {
+		return Config{}, err
+	}
+
+	var c Config
+	if err := yaml.UnmarshalWithOptions(data, &c, yaml.Strict()); err != nil {
+		return c, err
+	}
+
+	return c, nil
+}
+
+func loadOperatorConfig(filename, defaultName string) (Config, error) {
+	if filename == "" {
+		home, err := os.UserHomeDir()
 		if err != nil {
-			return
+			return Config{}, err
 		}
 
-		if err = yaml.Unmarshal(b, &c); err != nil {
-			return
-		}
+		filename = filepath.Join(home, ".config", "rekey", defaultName)
 	}
 
-	if c.Base.URL == nil {
-		if c.Base.URL, err = url.Parse(defaultBase); err != nil {
-			return
-		}
-	}
-
-	return
+	return LoadConfig(filename)
 }
 
 func loadSubmissionConfig(filename string) (Config, error) {
 	config, err := LoadConfig(filename)
-	if err == nil && config.Token == "" {
-		err = fmt.Errorf("no token provided")
-	}
-	return config, err
-}
-
-func exists(filename string) bool {
-	s, err := os.Stat(filename)
-	return err == nil && !s.IsDir()
-}
-
-func (u *yamlURL) UnmarshalYAML(unmarshal func(interface{}) error) (err error) {
-	var s string
-	if err = unmarshal(&s); err != nil {
-		return
+	if err != nil {
+		return config, err
 	}
 
-	u.URL, err = url.Parse(s)
-	return
+	if _, err := config.Encryption.Encryptor(); err != nil {
+		return config, err
+	}
+
+	return config, nil
+}
+
+func expandHomePath(filename string) (string, error) {
+	if filename != "~" && !strings.HasPrefix(filename, "~/") {
+		return filename, nil
+	}
+
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+
+	return home + filename[1:], nil
+}
+
+func validateHostName(name string) error {
+	if !hostNamePattern.MatchString(name) {
+		return fmt.Errorf("invalid host name %q", name)
+	}
+
+	return nil
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 )
@@ -17,10 +18,12 @@ func (*rootCmd) Run(configFile string) error {
 		return fmt.Errorf("not running as root: %d", os.Geteuid())
 	}
 
-	p, err := NewPassword("root", config)
+	rotation, err := config.NewRotation()
 	if err != nil {
 		return err
 	}
 
-	return p.Apply("passwd")
+	return rotation.RunWithLock(context.Background(), "root", func(applier Applier) error {
+		return applier.ViaStdin("passwd", "root")
+	})
 }
