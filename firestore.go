@@ -208,14 +208,14 @@ func (s *firestoreStore) Confirm(ctx context.Context, host string, record Rotati
 	return s.do(ctx, http.MethodPost, s.database+"/documents:commit", body, nil)
 }
 
-func (s *firestoreStore) Latest(ctx context.Context, host, credential string, count int, confirmedOnly bool) ([]RotationRecord, error) {
+func (s *firestoreStore) Read(ctx context.Context, host, credential string, query RotationQuery, emit func(RotationRecord)) (RotationCursor, error) {
 	where := map[string]any{"fieldFilter": map[string]any{
 		"field": map[string]string{"fieldPath": "kind"},
 		"op":    "EQUAL",
 		"value": firestoreString{credential},
 	}}
 
-	if confirmedOnly {
+	if query.ConfirmedOnly {
 		confirmed := map[string]any{"fieldFilter": map[string]any{
 			"field": map[string]string{"fieldPath": "confirmed"},
 			"op":    "EQUAL",
@@ -224,21 +224,27 @@ func (s *firestoreStore) Latest(ctx context.Context, host, credential string, co
 		where = map[string]any{"compositeFilter": map[string]any{"op": "AND", "filters": []map[string]any{where, confirmed}}}
 	}
 
-	body := map[string]any{"structuredQuery": map[string]any{
+	structured := map[string]any{
 		"from":  []map[string]string{{"collectionId": "rotations"}},
 		"where": where,
 		"orderBy": []map[string]any{{
 			"field":     map[string]string{"fieldPath": "id"},
 			"direction": "DESCENDING",
 		}},
-		"limit": count,
-	}}
+		"limit": query.Count,
+	}
 
+	if query.Before != "" {
+		structured["startAt"] = map[string]any{"values": []firestoreString{{query.Before}}, "before": false}
+	}
+
+	body := map[string]any{"structuredQuery": structured}
 	var response []struct {
 		Document *firestoreDocument `json:"document"`
 	}
+
 	if err := s.do(ctx, http.MethodPost, s.hostDocument(host)+":runQuery", body, &response); err != nil {
-		return nil, err
+		return RotationCursor{Before: query.Before, More: true}, err
 	}
 
 	records := make([]RotationRecord, 0, len(response))
@@ -250,19 +256,28 @@ func (s *firestoreStore) Latest(ctx context.Context, host, credential string, co
 
 		id := path.Base(item.Document.Name)
 		fields := item.Document.Fields
+
 		if fields.ID.Value != id || fields.Kind.Value != credential || len(fields.Ciphertext.Value) == 0 || fields.Confirmed == nil {
-			return nil, fmt.Errorf("invalid Firestore rotation %s", id)
+			return RotationCursor{}, fmt.Errorf("invalid Firestore rotation %s", id)
 		}
 
 		record := RotationRecord{id, fields.Ciphertext.Value, fields.Kind.Value, fields.Confirmed.Value}
 		if _, err := record.Timestamp(); err != nil {
-			return nil, err
+			return RotationCursor{}, err
 		}
 
 		records = append(records, record)
 	}
 
-	return records, nil
+	for _, record := range records {
+		emit(record)
+	}
+
+	if len(records) > 0 && len(records) == query.Count {
+		return RotationCursor{Before: records[len(records)-1].ID, More: true}, nil
+	}
+
+	return RotationCursor{}, nil
 }
 
 func (s *firestoreStore) hostDocument(host string) string {

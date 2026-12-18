@@ -291,6 +291,12 @@ func TestB2Latest(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(map[string]any{"files": files[:5], "nextFileName": files[5].Name, "nextFileId": files[5].ID})
 				return
 			}
+
+			if query.Get("startFileName") == prefix+b2Order(pending.ID)+"/~" && query.Get("startFileId") == "" {
+				_ = json.NewEncoder(w).Encode(map[string]any{"files": files[4:]})
+				return
+			}
+
 			if query.Get("startFileName") != files[5].Name || query.Get("startFileId") != files[5].ID {
 				t.Fatal("wrong page cursor")
 			}
@@ -328,6 +334,20 @@ func TestB2Latest(t *testing.T) {
 	}
 	if !slices.Equal(downloads, []string{"bad", "older"}) {
 		t.Fatalf("unexpected fallback downloads %v", downloads)
+	}
+
+	downloads = nil
+	var page []RotationRecord
+
+	cursor, err := stores[0].Read(t.Context(), testHostID, "root", RotationQuery{Count: 2, Before: pending.ID}, func(record RotationRecord) {
+		page = append(page, record)
+	})
+	if err == nil || cursor.More || len(page) != 2 || page[0].ID != older.ID || page[1].ID != oldest.ID {
+		t.Fatalf("older page returned %d rotations, error = %v", len(page), err)
+	}
+
+	if !slices.Equal(downloads, []string{"bad", "older", "oldest"}) {
+		t.Fatalf("unexpected older page downloads %v", downloads)
 	}
 }
 

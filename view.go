@@ -8,11 +8,13 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"golang.org/x/term"
 )
 
 type viewCmd struct {
 	Identity *string `placeholder:"FILE" help:"Age identity file. Uses the configured identity if omitted."`
-	Count    *int32  `short:"n" placeholder:"N" help:"Number of recent rotations to show. By default, show up to two recent rotations and any needed confirmed fallback."`
+	Count    *int32  `short:"n" placeholder:"N" help:"Print the latest N rotations as text."`
 	Src      string  `arg:"" help:"Stable host name."`
 	Type     string  `arg:"" enum:"root,post,geli" help:"Credential type: root, post, or geli."`
 }
@@ -41,6 +43,12 @@ func (args *viewCmd) Run(configFile string) error {
 	}
 
 	ctx := context.Background()
+
+	if args.Count == nil && os.Getenv("TERM") != "dumb" &&
+		term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) {
+		return args.interactive(ctx, config.Storage, decryptor)
+	}
+
 	stores, err := config.Storage.Reader(ctx)
 	if err != nil {
 		if len(stores) == 0 {

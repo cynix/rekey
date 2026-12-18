@@ -52,17 +52,26 @@ func (s *testStore) Confirm(_ context.Context, _ string, staged RotationRecord) 
 	return nil
 }
 
-func (s *testStore) Latest(_ context.Context, _, credential string, count int, confirmedOnly bool) ([]RotationRecord, error) {
+func (s *testStore) Read(_ context.Context, _, credential string, query RotationQuery, emit func(RotationRecord)) (RotationCursor, error) {
 	var records []RotationRecord
 
 	for _, record := range s.records {
-		if record.Kind == credential && (!confirmedOnly || record.Confirmed) {
+		if record.Kind == credential && (query.Before == "" || record.ID < query.Before) && (!query.ConfirmedOnly || record.Confirmed) {
 			records = append(records, record)
 		}
 	}
 
 	slices.SortFunc(records, func(a, b RotationRecord) int { return cmp.Compare(b.ID, a.ID) })
-	return records[:min(count, len(records))], s.readError
+
+	for _, record := range records[:min(query.Count, len(records))] {
+		emit(record)
+	}
+
+	if len(records) > query.Count {
+		return RotationCursor{Before: records[query.Count-1].ID, More: true}, s.readError
+	}
+
+	return RotationCursor{}, s.readError
 }
 
 func TestRotation(t *testing.T) {

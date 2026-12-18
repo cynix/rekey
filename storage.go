@@ -132,7 +132,18 @@ func (r RotationRecord) Timestamp() (time.Time, error) {
 type RotationStore interface {
 	Stage(ctx context.Context, host string, record RotationRecord) error
 	Confirm(ctx context.Context, host string, record RotationRecord) error
-	Latest(ctx context.Context, host, credential string, count int, confirmedOnly bool) ([]RotationRecord, error)
+	Read(ctx context.Context, host, credential string, query RotationQuery, emit func(RotationRecord)) (RotationCursor, error)
+}
+
+type RotationQuery struct {
+	Count         int
+	Before        string
+	ConfirmedOnly bool
+}
+
+type RotationCursor struct {
+	Before string
+	More   bool
 }
 
 type NamedStore struct {
@@ -167,6 +178,18 @@ type RotationCandidate struct {
 	Backends []string
 }
 
+func (c RotationCandidate) matches(record RotationRecord) bool {
+	return c.ID == record.ID && c.Kind == record.Kind && bytes.Equal(c.Ciphertext, record.Ciphertext)
+}
+
+func (c *RotationCandidate) addCopy(backend string, confirmed bool) {
+	c.Confirmed = c.Confirmed || confirmed
+
+	if !slices.Contains(c.Backends, backend) {
+		c.Backends = append(c.Backends, backend)
+	}
+}
+
 func (stores RotationStores) Latest(ctx context.Context, host, credential string, count int, confirmedOnly bool) ([]RotationCandidate, error) {
 	if len(stores) == 0 {
 		return nil, errors.New("no rotation stores configured")
@@ -178,11 +201,17 @@ func (stores RotationStores) Latest(ctx context.Context, host, credential string
 	}, len(stores))
 	var reads sync.WaitGroup
 
+	query := RotationQuery{Count: count, ConfirmedOnly: confirmedOnly}
+
 	for i, store := range stores {
 		reads.Go(func() {
-			results[i].records, results[i].err = store.Latest(ctx, host, credential, count, confirmedOnly)
+			result := &results[i]
+			_, result.err = store.Read(ctx, host, credential, query, func(record RotationRecord) {
+				result.records = append(result.records, record)
+			})
 		})
 	}
+
 	reads.Wait()
 
 	var errs []error
@@ -190,6 +219,7 @@ func (stores RotationStores) Latest(ctx context.Context, host, credential string
 
 	for i, result := range results {
 		store := stores[i]
+
 		if result.err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", store.name, result.err))
 		}
@@ -197,19 +227,14 @@ func (stores RotationStores) Latest(ctx context.Context, host, credential string
 		for _, record := range result.records {
 			copies := byID[record.ID]
 			match := slices.IndexFunc(copies, func(other RotationCandidate) bool {
-				return other.Kind == record.Kind && bytes.Equal(other.Ciphertext, record.Ciphertext)
+				return other.matches(record)
 			})
 			if match < 0 {
 				byID[record.ID] = append(copies, RotationCandidate{record, []string{store.name}})
 				continue
 			}
 
-			merged := &copies[match]
-			merged.Confirmed = merged.Confirmed || record.Confirmed
-
-			if !slices.Contains(merged.Backends, store.name) {
-				merged.Backends = append(merged.Backends, store.name)
-			}
+			copies[match].addCopy(store.name, record.Confirmed)
 		}
 	}
 

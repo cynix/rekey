@@ -181,16 +181,27 @@ matching executable on `PATH`. Changes to `encryption.age.recipients` on a
 host apply to future rotations. Keep the earlier identities while you still
 need to view records encrypted to them.
 
-By default, `view` checks the latest two rotations of the requested kind,
-newest first, and stops after printing a confirmed password. If both records
-are pending, it also looks up the latest confirmed rotation. A pending password
-may have taken effect if the local command or confirmation was interrupted.
+In a terminal, `view` opens an inline interactive list. Entries appear as each
+backend returns them. Use the arrow keys to select an entry, Enter to decrypt
+and copy its password via OSC 52, Space to reveal or hide it, and `q` or Esc
+to quit.
+Copying requires a terminal that supports OSC 52. Moving past the last rotation
+onto `more…` fetches older rotations. A revealed password replaces the row's
+metadata until you hide it, move the selection, or quit. If the timestamp and
+password cannot fit together, the row shows the password by itself.
+
+When piped or redirected, `view` prints plain text. By default it checks the
+latest two rotations, newest first, and stops after printing a confirmed
+password. Both modes look up an older confirmed rotation when the recent ones
+are all pending. A pending password may have taken effect if the local command
+or confirmation was interrupted.
 
 Each entry lists the backends that supplied its ciphertext. It shows as
-confirmed if any of those backends reports it as confirmed. If stores disagree
-on a rotation, `view` shows every decryptable candidate for that ID.
+confirmed if any of those backends reports it as confirmed. If stores supply
+different copies for a rotation, the interactive list marks them as conflicting
+and lets you try each one.
 
-Use `--count N` to see the latest N rotations regardless of confirmation. Each
+Use `--count N` to print the latest N rotations regardless of confirmation. Each
 ID counts once toward the limit. When several records need the same age plugin
 identity, `view` sends them in one plugin session. Plugins can reuse
 authentication across the batch, such as Touch ID with `age-plugin-se`.
@@ -203,6 +214,5 @@ listings while keeping its uploaded versions. `view` lists versions and
 downloads by file ID so it can still read a retained version of a hidden file.
 
 GELI history covers the whole host. If you rotate different sets of providers
-or key slots, use `--count` to retrieve older passphrases. If a record fails
-to decrypt, `view` continues with the remaining records and reports the failed
-rotation ID.
+or key slots, use **Load more** or `--count` to retrieve older passphrases.
+When a record fails to decrypt, the other candidates are still available.

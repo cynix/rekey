@@ -137,12 +137,17 @@ func (s *b2Store) Confirm(ctx context.Context, host string, record RotationRecor
 	return s.upload(ctx, b2Name(host, record)+".ack", []byte(b2Confirmation))
 }
 
-func (s *b2Store) Latest(ctx context.Context, host, kind string, count int, confirmedOnly bool) ([]RotationRecord, error) {
+func (s *b2Store) Read(ctx context.Context, host, kind string, query RotationQuery, emit func(RotationRecord)) (RotationCursor, error) {
 	prefix := "hosts/" + host + "/" + kind + "/"
-	query := url.Values{"bucketId": {s.Allowed.Buckets[0].ID}, "prefix": {prefix}}
-	var records []RotationRecord
+	params := url.Values{"bucketId": {s.Allowed.Buckets[0].ID}, "prefix": {prefix}}
 	var errs []error
 	var confirmed, downloaded, lastID string
+	remaining := query.Count
+
+	if query.Before != "" {
+		// Rotation IDs start with a digit. This sorts after every object for that ID.
+		params.Set("startFileName", prefix+b2Order(query.Before)+"/~")
+	}
 
 	for {
 		var page struct {
@@ -151,10 +156,10 @@ func (s *b2Store) Latest(ctx context.Context, host, kind string, count int, conf
 			NextID   string   `json:"nextFileId"`
 		}
 
-		endpoint := s.APIURL + b2API + "b2_list_file_versions?" + query.Encode()
+		endpoint := s.APIURL + b2API + "b2_list_file_versions?" + params.Encode()
 		if err := jsonRequest(ctx, http.MethodGet, endpoint, s.header, nil, &page); err != nil {
 			errs = append(errs, fmt.Errorf("list file versions: %w", err))
-			break
+			return RotationCursor{Before: query.Before, More: true}, errors.Join(errs...)
 		}
 
 		for _, file := range page.Files {
@@ -171,8 +176,9 @@ func (s *b2Store) Latest(ctx context.Context, host, kind string, count int, conf
 			if _, err := record.Timestamp(); err != nil {
 				continue
 			}
-			if count == 0 && record.ID != lastID {
-				return records, errors.Join(errs...)
+
+			if remaining == 0 && record.ID != lastID {
+				return RotationCursor{Before: lastID, More: true}, errors.Join(errs...)
 			}
 
 			// The .ack sorts before its .age, even across page boundaries.
@@ -180,11 +186,12 @@ func (s *b2Store) Latest(ctx context.Context, host, kind string, count int, conf
 				if file.SHA1 == b2SHA1([]byte(b2Confirmation)) {
 					confirmed = strings.TrimSuffix(file.Name, ".ack") + ".age"
 				}
+
 				continue
 			}
 
 			record.Confirmed = file.Name == confirmed
-			if file.Name == downloaded || (confirmedOnly && !record.Confirmed) {
+			if file.Name == downloaded || (query.ConfirmedOnly && !record.Confirmed) {
 				continue
 			}
 
@@ -193,28 +200,31 @@ func (s *b2Store) Latest(ctx context.Context, host, kind string, count int, conf
 				errs = append(errs, fmt.Errorf("download rotation %s: %w", record.ID, err))
 				continue
 			}
+
 			if b2Name(host, record)+".age" != file.Name {
 				errs = append(errs, fmt.Errorf("ciphertext digest mismatch for rotation %s", record.ID))
 				continue
 			}
 
 			downloaded = file.Name
+
 			if record.ID != lastID {
 				lastID = record.ID
-				count--
+				remaining--
 			}
-			records = append(records, record)
+
+			emit(record)
 		}
 
 		if page.NextName == "" {
 			break
 		}
 
-		query.Set("startFileName", page.NextName)
-		query.Set("startFileId", page.NextID)
+		params.Set("startFileName", page.NextName)
+		params.Set("startFileId", page.NextID)
 	}
 
-	return records, errors.Join(errs...)
+	return RotationCursor{}, errors.Join(errs...)
 }
 
 // B2 lists names in ascending order. Invert the ID bytes for newest-first reads.

@@ -104,7 +104,11 @@ func TestFirestoreRotation(t *testing.T) {
 						Field     struct{ FieldPath string }
 						Direction string
 					}
-					Limit int
+					Limit   int
+					StartAt *struct {
+						Values []firestoreString
+						Before bool
+					}
 					Where struct {
 						FieldFilter     *fieldFilter
 						CompositeFilter *struct {
@@ -157,6 +161,15 @@ func TestFirestoreRotation(t *testing.T) {
 				}
 			}
 
+			if query.StartAt != nil {
+				if query.StartAt.Before || !reflect.DeepEqual(query.StartAt.Values, []firestoreString{{id}}) {
+					t.Errorf("expected exclusive cursor after %s, got %+v", id, query.StartAt)
+				}
+
+				_ = json.NewEncoder(w).Encode([]map[string]any{{"readTime": "ignored"}})
+				return
+			}
+
 			_ = json.NewEncoder(w).Encode([]map[string]any{{"document": saved}, {"readTime": "ignored"}})
 
 		default:
@@ -193,10 +206,17 @@ func TestFirestoreRotation(t *testing.T) {
 	}
 
 	for _, count := range []int{2, 1} {
-		records, err := store.Latest(ctx, host, "geli", count, count == 1)
+		records, err := (RotationStores{{"Firestore", store}}).Latest(ctx, host, "geli", count, count == 1)
 		if err != nil || len(records) != 1 || records[0].ID != id || records[0].Kind != "geli" || !records[0].Confirmed || !bytes.Equal(records[0].Ciphertext, ciphertext) {
 			t.Fatalf("latest rotations did not match the confirmed record, error = %v", err)
 		}
+	}
+
+	_, err = store.Read(ctx, host, "geli", RotationQuery{Count: 2, Before: id}, func(RotationRecord) {
+		t.Error("rotation at the cursor was returned again")
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	server.Close()
@@ -277,9 +297,11 @@ func TestFirestoreViewerSession(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if _, err := reader.Latest(ctx, "nas01", "root", 2, false); err != nil {
+
+				if _, err := reader.Read(ctx, "nas01", "root", RotationQuery{Count: 2}, func(RotationRecord) {}); err != nil {
 					t.Fatal(err)
 				}
+
 				if _, _, err := config.Writer(ctx); err == nil || !strings.Contains(err.Error(), "requires a host refresh token") {
 					t.Errorf("viewer token used for submission returned %v", err)
 				}
