@@ -2,14 +2,10 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/url"
 	"slices"
 	"sync"
-	"time"
 
 	"github.com/goccy/go-yaml"
 )
@@ -101,75 +97,4 @@ func (args *enrollCmd) Run(configFile string) error {
 
 	_, err = fmt.Print(string(data))
 	return errors.Join(enrollErr, err)
-}
-
-func enrollmentUID(name string, viewer bool) (string, error) {
-	if !viewer {
-		return name, validateHostName(name)
-	}
-
-	if len(name) > 128-len(firestoreViewerPrefix) || !hostNamePattern.MatchString(name) {
-		return "", fmt.Errorf("invalid viewer name %q", name)
-	}
-
-	return firestoreViewerPrefix + name, nil
-}
-
-func (config FirestoreConfig) enroll(ctx context.Context, uid string) (string, error) {
-	if err := config.validateProject(); err != nil {
-		return "", err
-	}
-	if config.APIKey == "" {
-		return "", errors.New("storage.firestore.api_key is required for enrollment")
-	}
-
-	tokens, err := googleTokens(ctx)
-	if err != nil {
-		return "", err
-	}
-
-	token, err := tokens.Token()
-	if err != nil {
-		return "", err
-	}
-
-	signer := "rekey-enrollment@" + config.Project + ".iam.gserviceaccount.com"
-	now := time.Now().Unix()
-	claims, err := json.Marshal(map[string]any{
-		"iss": signer,
-		"sub": signer,
-		"aud": "https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit",
-		"iat": now,
-		"exp": now + 300,
-		"uid": uid,
-	})
-	if err != nil {
-		return "", err
-	}
-
-	var signed struct {
-		JWT string `json:"signedJwt"`
-	}
-	signURL := "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/" + url.PathEscape(signer) + ":signJwt"
-	auth := googleAuth{token.AccessToken, config.Project}.header()
-	if err := jsonRequest(ctx, http.MethodPost, signURL, auth, map[string]string{"payload": string(claims)}, &signed); err != nil {
-		return "", fmt.Errorf("sign Firebase custom token: %w", err)
-	}
-	if signed.JWT == "" {
-		return "", errors.New("Google IAM returned an empty signed JWT")
-	}
-
-	var session struct {
-		RefreshToken string `json:"refreshToken"`
-	}
-	body := map[string]any{"token": signed.JWT, "returnSecureToken": true}
-	exchangeURL := "https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=" + url.QueryEscape(config.APIKey)
-	if err := jsonRequest(ctx, http.MethodPost, exchangeURL, nil, body, &session); err != nil {
-		return "", fmt.Errorf("exchange Firebase custom token: %w", err)
-	}
-	if session.RefreshToken == "" {
-		return "", errors.New("Firebase returned an empty refresh token")
-	}
-
-	return session.RefreshToken, nil
 }

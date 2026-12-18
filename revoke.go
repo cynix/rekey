@@ -4,11 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/url"
-	"strconv"
 	"sync"
-	"time"
 )
 
 type revokeCmd struct {
@@ -55,30 +51,4 @@ func (args *revokeCmd) Run(configFile string) error {
 	revocations.Wait()
 
 	return errors.Join(firestoreErr, b2Err)
-}
-
-func (config FirestoreConfig) revoke(ctx context.Context, uid string) error {
-	if err := config.validateProject(); err != nil {
-		return err
-	}
-
-	tokens, err := googleTokens(ctx)
-	if err != nil {
-		return err
-	}
-
-	token, err := tokens.Token()
-	if err != nil {
-		return err
-	}
-
-	endpoint := "https://identitytoolkit.googleapis.com/v1/projects/" + url.PathEscape(config.Project) + "/accounts:update"
-	auth := googleAuth{token.AccessToken, config.Project}.header()
-	body := map[string]string{"localId": uid, "validSince": strconv.FormatInt(time.Now().Unix(), 10)}
-
-	if err := jsonRequest(ctx, http.MethodPost, endpoint, auth, body, nil); err != nil {
-		return fmt.Errorf("revoke Firebase refresh tokens for %q: %w", uid, err)
-	}
-
-	return nil
 }

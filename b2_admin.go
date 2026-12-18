@@ -11,6 +11,8 @@ import (
 	"strings"
 )
 
+const b2ViewerKeyPrefix = "rekey-view-"
+
 type b2ApplicationKey struct {
 	ID           string   `json:"applicationKeyId"`
 	Secret       string   `json:"applicationKey"`
@@ -30,15 +32,14 @@ func b2Scope(name string, viewer bool) (b2KeyScope, error) {
 	const maxKeyNameLength = 100
 
 	if viewer {
-		const keyPrefix = "rekey-view-"
-		const maxNameLength = maxKeyNameLength - len(keyPrefix)
+		const maxNameLength = maxKeyNameLength - len(b2ViewerKeyPrefix)
 
 		if len(name) > maxNameLength || strings.ContainsAny(name, "._") {
 			return b2KeyScope{}, fmt.Errorf("B2 viewer name %q must use lowercase letters, digits, or hyphens and be at most %d characters", name, maxNameLength)
 		}
 
 		return b2KeyScope{
-			name:         keyPrefix + name,
+			name:         b2ViewerKeyPrefix + name,
 			prefix:       "hosts/",
 			capabilities: []string{"listFiles", "readFiles"},
 		}, nil
@@ -101,30 +102,15 @@ func (c B2Config) revoke(ctx context.Context, name string, viewer bool) error {
 		return err
 	}
 
-	params := url.Values{"accountId": {account.accountID}}
 	var ids []string
 
-	for {
-		var page struct {
-			Keys   []b2ApplicationKey `json:"keys"`
-			NextID string             `json:"nextApplicationKeyId"`
+	err = account.listKeys(ctx, func(key b2ApplicationKey) {
+		if key.ID != "" && key.ID != c.KeyID && scope.matches(key, c.BucketID) {
+			ids = append(ids, key.ID)
 		}
-
-		endpoint := account.APIURL + b2API + "b2_list_keys?" + params.Encode()
-		if err := jsonRequest(ctx, http.MethodGet, endpoint, account.header, nil, &page); err != nil {
-			return fmt.Errorf("list application keys: %w", err)
-		}
-
-		for _, key := range page.Keys {
-			if key.ID != "" && key.ID != c.KeyID && scope.matches(key, c.BucketID) {
-				ids = append(ids, key.ID)
-			}
-		}
-
-		if page.NextID == "" {
-			break
-		}
-		params.Set("startApplicationKeyId", page.NextID)
+	})
+	if err != nil {
+		return err
 	}
 
 	var errs []error
@@ -138,6 +124,74 @@ func (c B2Config) revoke(ctx context.Context, name string, viewer bool) error {
 	}
 
 	return errors.Join(errs...)
+}
+
+func (c B2Config) list(ctx context.Context) ([]provisionedIdentity, error) {
+	account, err := c.authorizeKeyAdmin(ctx, "listKeys")
+	if err != nil {
+		return nil, err
+	}
+
+	var identities []provisionedIdentity
+
+	err = account.listKeys(ctx, func(key b2ApplicationKey) {
+		if key.ID == "" || key.ID == c.KeyID {
+			return
+		}
+
+		if key.NamePrefix == "hosts/" {
+			name, ok := strings.CutPrefix(key.Name, b2ViewerKeyPrefix)
+			if !ok || !hostNamePattern.MatchString(name) {
+				return
+			}
+
+			scope, err := b2Scope(name, true)
+			if err == nil && scope.matches(key, c.BucketID) {
+				identities = append(identities, provisionedIdentity{"viewer", name})
+			}
+
+			return
+		}
+
+		name, ok := b2HostName(key.NamePrefix)
+		if !ok {
+			return
+		}
+
+		scope, _ := b2Scope(name, false)
+		scope.name = ""
+
+		if scope.matches(key, c.BucketID) {
+			identities = append(identities, provisionedIdentity{"host", name})
+		}
+	})
+	return identities, err
+}
+
+func (s *b2Store) listKeys(ctx context.Context, emit func(b2ApplicationKey)) error {
+	endpoint := s.APIURL + b2API + "b2_list_keys"
+	params := url.Values{"accountId": {s.accountID}}
+
+	for {
+		var page struct {
+			Keys   []b2ApplicationKey `json:"keys"`
+			NextID string             `json:"nextApplicationKeyId"`
+		}
+
+		if err := jsonRequest(ctx, http.MethodGet, endpoint+"?"+params.Encode(), s.header, nil, &page); err != nil {
+			return fmt.Errorf("list application keys: %w", err)
+		}
+
+		for _, key := range page.Keys {
+			emit(key)
+		}
+
+		if page.NextID == "" {
+			return nil
+		}
+
+		params.Set("startApplicationKeyId", page.NextID)
+	}
 }
 
 func (c B2Config) authorizeKeyAdmin(ctx context.Context, capabilities ...string) (*b2Store, error) {

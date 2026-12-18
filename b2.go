@@ -59,9 +59,8 @@ func (c B2Config) Writer(ctx context.Context) (string, RotationStore, error) {
 		return "", nil, err
 	}
 
-	prefix := store.Allowed.NamePrefix
-	host := strings.TrimSuffix(strings.TrimPrefix(prefix, "hosts/"), "/")
-	if !hostNamePattern.MatchString(host) || prefix != "hosts/"+host+"/" {
+	host, ok := b2HostName(store.Allowed.NamePrefix)
+	if !ok {
 		return "", nil, errors.New("submission key must be restricted to hosts/<host>/")
 	}
 	if !slices.Equal(store.Allowed.Capabilities, []string{"writeFiles"}) {
@@ -83,6 +82,11 @@ func (c B2Config) Reader(ctx context.Context) (RotationStore, error) {
 	}
 
 	return store, nil
+}
+
+func b2HostName(prefix string) (string, bool) {
+	host := strings.TrimSuffix(strings.TrimPrefix(prefix, "hosts/"), "/")
+	return host, hostNamePattern.MatchString(host) && prefix == "hosts/"+host+"/"
 }
 
 func (c B2Config) authorizeStorage(ctx context.Context) (*b2Store, error) {

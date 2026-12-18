@@ -7,9 +7,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
+	"slices"
+	"strings"
 	"testing"
-	"time"
 )
 
 func setTestGoogleADC(t *testing.T) {
@@ -42,10 +42,12 @@ func TestCLIRevoke(t *testing.T) {
 		withB2  bool
 		viewer  bool
 		wantUID string
+		apiErr  string
 	}{
-		{"host", http.StatusOK, false, false, "nas01"},
-		{"host with B2 and Firestore failure", http.StatusForbidden, true, false, "nas01"},
-		{"viewer with B2 configured", http.StatusOK, true, true, "viewer:nas01"},
+		{"host", http.StatusOK, false, false, "nas01", ""},
+		{"host with B2 and Firestore failure", http.StatusForbidden, true, false, "nas01", ""},
+		{"viewer with B2 configured", http.StatusOK, true, true, "viewer:nas01", ""},
+		{"account deletion rejected", http.StatusOK, false, false, "nas01", "deletion rejected"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			contents := "storage:\n"
@@ -57,9 +59,8 @@ func TestCLIRevoke(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			var updates int
+			var accountDeletions int
 			var deleted bool
-			before := time.Now().Unix()
 			b2Started := make(chan struct{})
 
 			mockRequests(t, func(w http.ResponseWriter, r *http.Request) {
@@ -68,7 +69,7 @@ func TestCLIRevoke(t *testing.T) {
 					w.Header().Set("Content-Type", "application/json")
 					_, _ = io.WriteString(w, `{"access_token":"fixture-access","token_type":"Bearer","expires_in":3600}`)
 
-				case "POST identitytoolkit.googleapis.com/v1/projects/test-project/accounts:update":
+				case "POST identitytoolkit.googleapis.com/v1/projects/test-project/accounts:batchDelete":
 					if tt.withB2 {
 						select {
 						case <-b2Started:
@@ -77,23 +78,31 @@ func TestCLIRevoke(t *testing.T) {
 						}
 					}
 
-					updates++
+					accountDeletions++
 					if r.Header.Get("Authorization") != "Bearer fixture-access" || r.Header.Get("X-Goog-User-Project") != "test-project" {
 						t.Error("missing Google authorization or quota project")
 					}
 
-					var body map[string]string
+					var body struct {
+						LocalIDs []string `json:"localIds"`
+						Force    bool     `json:"force"`
+					}
 					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 						t.Error(err)
 						w.WriteHeader(http.StatusBadRequest)
 						return
 					}
 
-					cutoff, err := strconv.ParseInt(body["validSince"], 10, 64)
-					if err != nil || cutoff < before || cutoff > time.Now().Unix() || len(body) != 2 || body["localId"] != tt.wantUID {
-						t.Errorf("invalid revocation request: %v", body)
+					if !body.Force || !slices.Equal(body.LocalIDs, []string{tt.wantUID}) {
+						t.Errorf("invalid account deletion request: %+v", body)
 					}
 					w.WriteHeader(tt.status)
+
+					if tt.apiErr != "" {
+						_ = json.NewEncoder(w).Encode(map[string]any{"errors": []map[string]string{{"message": tt.apiErr}}})
+					} else {
+						_, _ = io.WriteString(w, `{}`)
+					}
 
 				case "GET api.backblazeb2.com/b2api/v4/b2_authorize_account":
 					if !tt.withB2 {
@@ -138,11 +147,23 @@ func TestCLIRevoke(t *testing.T) {
 			options, ctx := parseTestCLI(t, args...)
 			err := ctx.Run(options.Config)
 
-			if (tt.status == http.StatusOK && err != nil) || (tt.status != http.StatusOK && !errors.Is(err, httpStatusError(tt.status))) {
-				t.Errorf("revoke with HTTP %d returned %v", tt.status, err)
+			switch {
+			case tt.apiErr != "":
+				if err == nil || !strings.Contains(err.Error(), tt.apiErr) {
+					t.Errorf("expected Firebase deletion error, got %v", err)
+				}
+			case tt.status != http.StatusOK:
+				if !errors.Is(err, httpStatusError(tt.status)) {
+					t.Errorf("revoke with HTTP %d returned %v", tt.status, err)
+				}
+			default:
+				if err != nil {
+					t.Errorf("revoke failed: %v", err)
+				}
 			}
-			if updates != 1 {
-				t.Errorf("sent %d account updates, want 1", updates)
+
+			if accountDeletions != 1 {
+				t.Errorf("sent %d account deletion requests, want 1", accountDeletions)
 			}
 			if deleted != tt.withB2 {
 				t.Errorf("B2 key deleted = %t, want %t", deleted, tt.withB2)

@@ -32,7 +32,7 @@ func TestCLIConfigFlag(t *testing.T) {
 	t.Setenv("HOME", home)
 	missing := filepath.Join(home, "missing.yaml")
 
-	for _, command := range []string{"enroll", "revoke", "geli", "root", "post", "view"} {
+	for _, command := range []string{"enroll", "revoke", "list", "geli", "root", "post", "view"} {
 		t.Run(command, func(t *testing.T) {
 			var positional []string
 

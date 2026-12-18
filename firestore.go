@@ -13,10 +13,8 @@ import (
 	"time"
 
 	"golang.org/x/oauth2"
-	"golang.org/x/oauth2/google"
 )
 
-const googleCloudScope = "https://www.googleapis.com/auth/cloud-platform"
 const firestoreViewerPrefix = "viewer:"
 
 type FirestoreConfig struct {
@@ -93,15 +91,6 @@ func (config FirestoreConfig) store(tokens oauth2.TokenSource) RotationStore {
 		database: "projects/" + url.PathEscape(config.Project) + "/databases/(default)",
 		tokens:   tokens,
 	}
-}
-
-func googleTokens(ctx context.Context) (oauth2.TokenSource, error) {
-	tokens, err := google.DefaultTokenSource(context.WithValue(ctx, oauth2.HTTPClient, requestClient), googleCloudScope)
-	if err != nil {
-		return nil, fmt.Errorf("load Google Application Default Credentials: %w", err)
-	}
-
-	return tokens, nil
 }
 
 type firebaseTokenSource struct {

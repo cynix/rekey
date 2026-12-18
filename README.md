@@ -21,11 +21,20 @@ either service independently and reports backend failures on stderr.
    each enrolled host create, confirm, and fetch its own records by ID.
    Enrolled viewers can read and query rotations across all hosts.
 2. In the same project, enable the IAM Service Account Credentials API and
-   create the `rekey-enrollment` service account. Grant the operator
-   **Service Account Token Creator** on that service account and **Service
-   Usage Consumer** on the project for `serviceusage.services.use`. Run
-   `gcloud auth application-default login` on the operator workstation for
-   `enroll` and `revoke`.
+   create the `rekey-enrollment` service account. Create two custom IAM roles
+   in the project and grant them to the operator's Google account. Grant one
+   role on the project for the three project permissions. Grant the signing
+   role on the `rekey-enrollment` service account.
+
+   | Grant scope | Permission | Commands |
+   | --- | --- | --- |
+   | Project | `serviceusage.services.use` | `enroll`, `revoke`, `list` |
+   | Project | `firebaseauth.users.delete` | `revoke` |
+   | Project | `firebaseauth.users.get` | `list` |
+   | `rekey-enrollment` service account | `iam.serviceAccounts.signJwt` | `enroll` |
+
+   Run `gcloud auth application-default login` as that Google account on the
+   operator workstation.
 3. In Firestore **Indexes**, choose **Structured** and create these two
    composite indexes for collection ID `rotations` with query scope
    **Collection**. Add the fields in the order shown.
@@ -123,12 +132,24 @@ Run `rekey root` or `rekey geli` on the host to rotate a password.
 
 Run `rekey revoke nas01` to revoke credentials for that host in the backends
 configured in `~/.config/rekey/enroll.yaml` (or `--config`). For Firestore, it
-revokes all Firebase refresh tokens for the host and requires
-`firebaseauth.users.update` on the project. Already-issued Firebase ID tokens
-can remain valid for up to an hour. For B2, it deletes all write-only keys
-scoped to the configured bucket and the host's exact `hosts/nas01/` prefix.
+deletes the host's Firebase Authentication account, invalidates its refresh
+tokens, and preserves stored rotations. Already-issued Firebase ID tokens can
+remain valid for up to an hour. For B2, it deletes all write-only keys scoped
+to the configured bucket and the host's exact `hosts/nas01/` prefix.
 
 To restore access, run `rekey enroll nas01` and deploy the new credentials.
+
+## Listing hosts and viewers
+
+Run `rekey list` to list provisioned hosts and viewers with their backends.
+It uses `~/.config/rekey/enroll.yaml` or `--config`. B2 requires `listKeys`
+on the admin key and lists scoped host keys and `rekey-view-<name>` keys in
+the configured bucket.
+
+Firestore entries follow rekey's UID naming rules. Revoked identities disappear
+from the listing once their credentials have been removed from every backend.
+If a backend fails, `list` prints the entries it could retrieve and exits with
+an error.
 
 ## Viewing
 
@@ -170,9 +191,9 @@ rekey view nas01 post
 ```
 
 Run `rekey revoke --viewer laptop` to revoke that viewer's credentials in all
-configured backends. Already-issued Firebase ID tokens can remain valid for
-up to an hour. For B2, the command deletes keys created for that viewer in
-the configured bucket.
+configured backends. It deletes the viewer's Firebase Authentication account
+and the B2 keys created for that viewer in the configured bucket. Already-issued
+Firebase ID tokens can remain valid for up to an hour.
 
 Use `--config` to select another config file or `--identity` to override the
 configured identity file. Config and identity paths can start with `~/` to
