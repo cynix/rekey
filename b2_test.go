@@ -114,7 +114,7 @@ storage:
 				switch r.Method + " " + r.URL.Host + r.URL.Path {
 				case "POST securetoken.googleapis.com/v1/token":
 					waitForB2(r, authorized)
-					fmt.Fprintf(w, `{"id_token":"fixture","user_id":%q,"expires_in":"3600"}`, testHostID)
+					_, _ = fmt.Fprintf(w, `{"id_token":"fixture","user_id":%q,"expires_in":"3600"}`, testHostID)
 
 				case "GET api.backblazeb2.com/b2api/v4/b2_authorize_account":
 					if key, secret, ok := r.BasicAuth(); !ok || key != "host-key" || secret != "fixture" {
@@ -147,7 +147,7 @@ storage:
 					}
 
 					uploadURLs++
-					fmt.Fprintf(w, `{"uploadUrl":"https://upload.example/upload","authorizationToken":"upload-%d"}`, uploadURLs)
+					_, _ = fmt.Fprintf(w, `{"uploadUrl":"https://upload.example/upload","authorizationToken":"upload-%d"}`, uploadURLs)
 
 				case "POST upload.example/upload":
 					body, err := io.ReadAll(r.Body)
@@ -407,13 +407,13 @@ func TestB2RequiresHTTPS(t *testing.T) {
 			mockRequests(t, func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Host + r.URL.Path {
 				case "api.backblazeb2.com/b2api/v4/b2_authorize_account":
-					fmt.Fprintf(w, `{"authorizationToken":"fixture","apiInfo":{"storageApi":{
+					_, _ = fmt.Fprintf(w, `{"authorizationToken":"fixture","apiInfo":{"storageApi":{
 						"apiUrl":%q,"downloadUrl":%q,"allowed":{
 							"buckets":[{"id":"bucket"}],"capabilities":["writeFiles"],"namePrefix":%q
 						}}}}`, urls["apiUrl"], urls["downloadUrl"], "hosts/"+testHostID+"/")
 
 				case "api.example/b2api/v4/b2_get_upload_url":
-					fmt.Fprintf(w, `{"uploadUrl":%q,"authorizationToken":"fixture"}`, urls["uploadUrl"])
+					_, _ = fmt.Fprintf(w, `{"uploadUrl":%q,"authorizationToken":"fixture"}`, urls["uploadUrl"])
 
 				default:
 					t.Fatalf("unexpected request to %s", r.URL.Host)

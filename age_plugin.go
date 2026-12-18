@@ -36,7 +36,7 @@ func unwrapAgePluginBatch(ctx context.Context, identity *plugin.Identity, ui *pl
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		stdin.Close()
+		_ = stdin.Close()
 		return nil, err
 	}
 
@@ -49,7 +49,7 @@ func unwrapAgePluginBatch(ctx context.Context, identity *plugin.Identity, ui *pl
 		cancel()
 	}
 
-	stdin.Close()
+	_ = stdin.Close()
 	waitErr := cmd.Wait()
 
 	if err != nil {
@@ -205,14 +205,15 @@ func readAgePluginStanza(r *bufio.Scanner, onWait func(string), name string) ([]
 }
 
 func writeAgePluginStanza(w *bufio.Writer, command string, body []byte) {
-	fmt.Fprintf(w, "-> %s\n", command)
+	// The caller checks Flush, which returns any buffered write error.
+	_, _ = fmt.Fprintf(w, "-> %s\n", command)
 
 	encoded := base64.RawStdEncoding.EncodeToString(body)
 
 	for len(encoded) >= 64 {
-		fmt.Fprintln(w, encoded[:64])
+		_, _ = fmt.Fprintln(w, encoded[:64])
 		encoded = encoded[64:]
 	}
 
-	fmt.Fprintln(w, encoded)
+	_, _ = fmt.Fprintln(w, encoded)
 }

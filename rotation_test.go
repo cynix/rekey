@@ -131,7 +131,7 @@ func TestRotation(t *testing.T) {
 			writer := func(context.Context) (string, RotationStores, error) {
 				lock, err := lockRotation()
 				if err == nil {
-					lock.Close()
+					_ = lock.Close()
 				}
 				if !errors.Is(err, syscall.EWOULDBLOCK) {
 					t.Fatalf("lock during rotation = %v, want a held lock", err)

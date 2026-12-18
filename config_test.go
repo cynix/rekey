@@ -95,10 +95,7 @@ func TestValidateHostName(t *testing.T) {
 }
 
 func TestSubmissionRejectsInvalidRecipients(t *testing.T) {
-	classic, err := age.GenerateX25519Identity()
-	if err != nil {
-		t.Fatal(err)
-	}
+	const classicalRecipient = "age1t42r6lckym72aavavkl6kehgse89xqr5r5czudd7p7qgdstnyglshpm0wf"
 
 	for _, tt := range []struct {
 		name       string
@@ -106,7 +103,7 @@ func TestSubmissionRejectsInvalidRecipients(t *testing.T) {
 		want       string
 	}{
 		{"empty list", nil, "must contain at least one recipient"},
-		{"classical recipient", []string{classic.Recipient().String()}, "must be a native post-quantum age recipient"},
+		{"classical recipient", []string{classicalRecipient}, "must be a native post-quantum age recipient"},
 		{"malformed tagged recipient", []string{"age1tagpq1invalid"}, "is an invalid age public key"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

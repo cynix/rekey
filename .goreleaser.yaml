@@ -1,5 +1,9 @@
 project_name: rekey
 
+before:
+  hooks:
+    - go test ./...
+
 builds:
   - env:
       - CGO_ENABLED=0

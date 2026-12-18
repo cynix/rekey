@@ -1,0 +1,12 @@
+# .golangci.yaml
+#:schema https://golangci-lint.run/jsonschema/golangci.jsonschema.json
+version: "2"
+
+linters:
+  exclusions:
+    rules:
+      - linters: [errcheck]
+        source: '^\s*defer\s+[\w.]+\.Close\(\)$'
+      - linters: [staticcheck]
+        text: '^ST1005: error strings should not be capitalized$'
+        source: '(errors\.New|fmt\.Errorf)\("(Firebase |Firestore[: ]|Google IAM )'

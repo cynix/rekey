@@ -109,7 +109,8 @@ func activeProviders(patterns []string) ([]string, error) {
 
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return nil, fmt.Errorf("failed to list GELI providers: %v\n%s\n", err, string(out))
+		output := strings.TrimRight("\n"+string(out), "\r\n")
+		return nil, fmt.Errorf("failed to list GELI providers: %w%s", err, output)
 	}
 
 	for _, line := range strings.Split(string(out), "\n") {
