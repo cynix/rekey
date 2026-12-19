@@ -41,7 +41,7 @@ func testB2AdminAuthorization(t *testing.T, w http.ResponseWriter, r *http.Reque
 func TestCLIEnroll(t *testing.T) {
 	const firestore = `  firestore:
     project: test-project
-    api_key: fixture-api
+    api_key: web-key
 `
 
 	setTestGoogleADC(t)
@@ -49,34 +49,53 @@ func TestCLIEnroll(t *testing.T) {
 	prefix := "hosts/" + host + "/"
 
 	for _, tt := range []struct {
-		name, config    string
-		flags           []string
-		firestore       bool
-		b2              bool
-		firestoreDenied bool
-		wantError       string
+		name, config string
+		flags        []string
+		firestore    bool
+		b2           bool
+		failure      string
+		wantError    string
 	}{
-		{"Firestore", "storage:\n" + firestore, nil, true, false, false, ""},
-		{"B2", testB2AdminConfig, nil, false, true, false, ""},
-		{"both", testB2AdminConfig + firestore, nil, true, true, false, ""},
-		{"Firestore viewer", testB2AdminConfig + firestore, []string{"--viewer", "--backend=firestore"}, true, false, false, ""},
-		{"B2-only viewer config", testB2AdminConfig, []string{"--viewer"}, false, true, false, ""},
-		{"B2 viewer", testB2AdminConfig + firestore, []string{"--viewer", "--backend=b2"}, false, true, false, ""},
-		{"viewer on both backends", testB2AdminConfig + firestore, []string{"--viewer"}, true, true, false, ""},
-		{"select Firestore", testB2AdminConfig + firestore, []string{"--backend=firestore"}, true, false, false, ""},
-		{"select B2", testB2AdminConfig + firestore, []string{"--backend=b2"}, false, true, false, ""},
-		{"select both", testB2AdminConfig + firestore, []string{"--backend=b2", "--backend=firestore"}, true, true, false, ""},
-		{"Firestore denied", testB2AdminConfig + firestore, nil, true, true, true, "Firestore: exchange Firebase custom token"},
-		{"unconfigured", "storage:\n" + firestore, []string{"--backend=firestore", "--backend=b2"}, false, false, false, "storage.b2 is not configured"},
+		{"Firestore", "storage:\n" + firestore, nil, true, false, "", ""},
+		{"B2", testB2AdminConfig, nil, false, true, "", ""},
+		{"both", testB2AdminConfig + firestore, nil, true, true, "", ""},
+		{"Firestore viewer", testB2AdminConfig + firestore, []string{"--viewer", "--backend=firestore"}, true, false, "", ""},
+		{"B2-only viewer config", testB2AdminConfig, []string{"--viewer"}, false, true, "", ""},
+		{"B2 viewer", testB2AdminConfig + firestore, []string{"--viewer", "--backend=b2"}, false, true, "", ""},
+		{"viewer on both backends", testB2AdminConfig + firestore, []string{"--viewer"}, true, true, "", ""},
+		{"select Firestore", testB2AdminConfig + firestore, []string{"--backend=firestore"}, true, false, "", ""},
+		{"select B2", testB2AdminConfig + firestore, []string{"--backend=b2"}, false, true, "", ""},
+		{"select both", testB2AdminConfig + firestore, []string{"--backend=b2", "--backend=firestore"}, true, true, "", ""},
+		{"Google reauthentication required", testB2AdminConfig + firestore, nil, true, true, "google", "invalid_rapt"},
+		{"Firebase exchange fails", testB2AdminConfig + firestore, []string{"--viewer"}, true, true, "exchange", "Firestore: exchange Firebase custom token"},
+		{"B2 create fails", testB2AdminConfig + firestore, nil, true, true, "create", "B2: create application key"},
+		{"B2 lacks delete capability", testB2AdminConfig + firestore, nil, true, true, "capability", "B2 key management requires the deleteKeys capability"},
+		{"B2 old key deletion fails", testB2AdminConfig + firestore, nil, true, true, "delete", `delete application key "old-key"`},
+		{"Firebase old account deletion fails", testB2AdminConfig + firestore, nil, true, true, "account", "Firestore: delete Firebase account"},
+		{"unconfigured", "storage:\n" + firestore, []string{"--backend=firestore", "--backend=b2"}, false, false, "", "storage.b2 is not configured"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			config := writeTestConfig(t, tt.config)
-			b2Started := make(chan struct{})
 			viewer := slices.Contains(tt.flags, "--viewer")
 			name := host
+			b2Created := make(chan struct{})
+			var deleted []string
+			var firebaseDeleted bool
 
 			if viewer {
 				name = "laptop-one"
+			}
+
+			uid := name
+			previousKey := b2ApplicationKey{
+				ID: "old-key", Name: "old-host-name", BucketIDs: []string{"bucket"},
+				NamePrefix: prefix, Capabilities: []string{"writeFiles"},
+			}
+			if viewer {
+				uid = "viewer:" + name
+				previousKey.Name = "rekey-view-" + name
+				previousKey.NamePrefix = "hosts/"
+				previousKey.Capabilities = []string{"listFiles", "readFiles"}
 			}
 
 			mockRequests(t, func(w http.ResponseWriter, r *http.Request) {
@@ -87,54 +106,101 @@ func TestCLIEnroll(t *testing.T) {
 						w.WriteHeader(http.StatusBadRequest)
 						return
 					}
-					if tt.b2 {
-						select {
-						case <-b2Started:
-						case <-r.Context().Done():
-							t.Error("Firestore enrollment did not overlap with B2")
-						}
-					}
 
 					w.Header().Set("Content-Type", "application/json")
+					if tt.failure == "google" {
+						w.WriteHeader(http.StatusBadRequest)
+						_, _ = io.WriteString(w, `{"error":"invalid_grant","error_description":"reauth related error (invalid_rapt)"}`)
+						return
+					}
+
 					_, _ = io.WriteString(w, `{"access_token":"fixture-access","token_type":"Bearer","expires_in":3600}`)
 
 				case "POST iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/rekey-enrollment@" + "test-project.iam.gserviceaccount.com:signJwt":
+					if tt.b2 && tt.failure == "" {
+						select {
+						case <-b2Created:
+						case <-r.Context().Done():
+							t.Error("B2 key creation did not overlap with Firebase token signing")
+						}
+					}
+
 					var body struct{ Payload string }
 					var claims struct{ UID string }
 					if err := json.NewDecoder(r.Body).Decode(&body); err != nil || json.Unmarshal([]byte(body.Payload), &claims) != nil {
 						t.Error("invalid Firebase custom token signing request")
 					}
 
-					wantUID := name
-
-					if viewer {
-						wantUID = "viewer:" + name
-					}
-					if claims.UID != wantUID {
-						t.Errorf("Firebase UID = %q, want %q", claims.UID, wantUID)
+					if claims.UID != uid {
+						t.Errorf("Firebase UID = %q, want %q", claims.UID, uid)
 					}
 
 					_, _ = io.WriteString(w, `{"signedJwt":"fixture-jwt"}`)
 
-				case "POST identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken":
-					if tt.firestoreDenied {
+				case "POST identitytoolkit.googleapis.com/v1/projects/test-project/accounts:batchDelete":
+					var body struct {
+						UIDs  []string `json:"localIds"`
+						Force bool     `json:"force"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil || !body.Force || !slices.Equal(body.UIDs, []string{uid}) {
+						t.Error("did not delete the selected Firebase account")
+					}
+					if tt.failure == "account" {
 						w.WriteHeader(http.StatusForbidden)
 						return
 					}
 
-					_, _ = io.WriteString(w, `{"refreshToken":"fixture-refresh"}`)
+					firebaseDeleted = true
+					_, _ = io.WriteString(w, `{}`)
+
+				case "POST identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken":
+					if !firebaseDeleted {
+						t.Error("issued a Firebase refresh token before deleting the old account")
+					}
+					if tt.failure == "exchange" {
+						w.WriteHeader(http.StatusForbidden)
+						return
+					}
+
+					_, _ = io.WriteString(w, `{"refreshToken":"firebase-fixture-refresh"}`)
 
 				case "GET api.backblazeb2.com/b2api/v4/b2_authorize_account":
 					if !tt.b2 {
-						t.Error("contacted Backblaze without selecting B2")
+						t.Error("unexpected B2 authorization request")
 						w.WriteHeader(http.StatusBadRequest)
 						return
 					}
 
-					testB2AdminAuthorization(t, w, r, "writeKeys")
-					close(b2Started)
+					capabilities := []string{"listKeys", "writeKeys"}
+					if tt.failure != "capability" {
+						capabilities = append(capabilities, "deleteKeys")
+					}
+
+					testB2AdminAuthorization(t, w, r, capabilities...)
+
+				case "GET api.example/b2api/v4/b2_list_keys":
+					partial := previousKey
+					partial.ID = "partial-key"
+					other := previousKey
+					other.ID = "other-key"
+					other.Name = "rekey-view-someone-else"
+					if !viewer {
+						other.NamePrefix = "hosts/someone-else/"
+					}
+
+					_ = json.NewEncoder(w).Encode(map[string]any{"keys": []b2ApplicationKey{previousKey, partial, other}})
 
 				case "POST api.example/b2api/v4/b2_create_key":
+					if tt.failure == "create" {
+						w.WriteHeader(http.StatusForbidden)
+						return
+					}
+					if tt.failure == "capability" {
+						t.Error("created a B2 key without permission to delete the old keys")
+					}
+
+					close(b2Created)
+
 					var body struct {
 						b2ApplicationKey
 						AccountID string `json:"accountId"`
@@ -163,6 +229,19 @@ func TestCLIEnroll(t *testing.T) {
 					body.ID, body.Secret = "host-key", "host-secret"
 					_ = json.NewEncoder(w).Encode(body.b2ApplicationKey)
 
+				case "POST api.example/b2api/v4/b2_delete_key":
+					var body struct {
+						ID string `json:"applicationKeyId"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+						t.Error(err)
+					}
+
+					deleted = append(deleted, body.ID)
+					if tt.failure == "delete" {
+						w.WriteHeader(http.StatusForbidden)
+					}
+
 				default:
 					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 					w.WriteHeader(http.StatusBadRequest)
@@ -189,11 +268,22 @@ func TestCLIEnroll(t *testing.T) {
 				t.Fatal(err)
 			}
 
+			var wantDeleted []string
+			if tt.b2 && tt.failure != "capability" && tt.failure != "create" {
+				wantDeleted = []string{"old-key", "partial-key"}
+			}
+			if !slices.Equal(deleted, wantDeleted) {
+				t.Errorf("deleted B2 keys %v, want %v", deleted, wantDeleted)
+			}
+
 			data, err := os.ReadFile(output.Name())
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !tt.firestore && !tt.b2 {
+
+			wantFirestore := tt.firestore && tt.failure != "google" && tt.failure != "exchange" && tt.failure != "account"
+			wantB2 := tt.b2 && tt.failure != "capability" && tt.failure != "create" && tt.failure != "delete"
+			if !wantFirestore && !wantB2 {
 				if len(data) != 0 {
 					t.Error("failed enrollment printed credentials")
 				}
@@ -205,7 +295,7 @@ func TestCLIEnroll(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if tt.b2 && tt.firestore && !tt.firestoreDenied {
+			if wantB2 && wantFirestore {
 				output := string(data)
 				b2 := strings.Index(output, "\n  b2:\n")
 				firestore := strings.Index(output, "\n  firestore:\n")
@@ -214,7 +304,7 @@ func TestCLIEnroll(t *testing.T) {
 				}
 			}
 
-			if tt.b2 {
+			if wantB2 {
 				if credentials.Storage.B2 == nil || *credentials.Storage.B2 != (B2Config{KeyID: "host-key", ApplicationKey: "host-secret"}) {
 					t.Error("enrollment did not print the B2 host credentials")
 				}
@@ -222,8 +312,8 @@ func TestCLIEnroll(t *testing.T) {
 				t.Error("Firestore-only enrollment printed B2 credentials")
 			}
 
-			if tt.firestore && !tt.firestoreDenied {
-				want := FirestoreConfig{Project: "test-project", APIKey: "fixture-api", RefreshToken: "fixture-refresh"}
+			if wantFirestore {
+				want := FirestoreConfig{Project: "test-project", APIKey: "web-key", RefreshToken: "firebase-fixture-refresh"}
 				if credentials.Storage.Firestore == nil || *credentials.Storage.Firestore != want {
 					t.Error("enrollment did not print the complete Firestore storage config")
 				}

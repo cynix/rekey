@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
+	"os/exec"
 	"strings"
 	"time"
 
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
+	"golang.org/x/term"
 )
 
 const googleCloudScope = "https://www.googleapis.com/auth/cloud-platform"
@@ -24,12 +27,8 @@ func (config FirestoreConfig) enroll(ctx context.Context, uid string) (string, e
 		return "", errors.New("storage.firestore.api_key is required for enrollment")
 	}
 
-	tokens, err := googleTokens(ctx)
-	if err != nil {
-		return "", err
-	}
-
-	token, err := tokens.Token()
+	interactive := term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stderr.Fd()))
+	token, err := enrollmentGoogleToken(ctx, interactive)
 	if err != nil {
 		return "", err
 	}
@@ -60,12 +59,20 @@ func (config FirestoreConfig) enroll(ctx context.Context, uid string) (string, e
 		return "", errors.New("Google IAM returned an empty signed JWT")
 	}
 
+	if err := config.deleteAccount(ctx, uid, auth); err != nil {
+		return "", err
+	}
+
+	body, err := json.Marshal(map[string]any{"token": signed.JWT, "returnSecureToken": true})
+	if err != nil {
+		return "", err
+	}
+
 	var session struct {
 		RefreshToken string `json:"refreshToken"`
 	}
-	body := map[string]any{"token": signed.JWT, "returnSecureToken": true}
 	exchangeURL := "https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=" + url.QueryEscape(config.APIKey)
-	if err := jsonRequest(ctx, http.MethodPost, exchangeURL, nil, body, &session); err != nil {
+	if err := requestOnce(ctx, http.MethodPost, exchangeURL, nil, "application/json", body, &session); err != nil {
 		return "", fmt.Errorf("exchange Firebase custom token: %w", err)
 	}
 	if session.RefreshToken == "" {
@@ -90,8 +97,11 @@ func (config FirestoreConfig) revoke(ctx context.Context, uid string) error {
 		return err
 	}
 
+	return config.deleteAccount(ctx, uid, googleAuth{token.AccessToken, config.Project}.header())
+}
+
+func (config FirestoreConfig) deleteAccount(ctx context.Context, uid string, auth http.Header) error {
 	endpoint := "https://identitytoolkit.googleapis.com/v1/projects/" + url.PathEscape(config.Project) + "/accounts:batchDelete"
-	auth := googleAuth{token.AccessToken, config.Project}.header()
 	body := map[string]any{"localIds": []string{uid}, "force": true}
 	var result struct {
 		Errors []struct {
@@ -170,6 +180,42 @@ func enrollmentUID(name string, viewer bool) (string, error) {
 	}
 
 	return firestoreViewerPrefix + name, nil
+}
+
+func enrollmentGoogleToken(ctx context.Context, interactive bool) (*oauth2.Token, error) {
+	token, err := googleAccessToken(ctx)
+	if err == nil || os.Getenv("GOOGLE_APPLICATION_CREDENTIALS") != "" {
+		return token, err
+	}
+
+	var exchangeErr *oauth2.RetrieveError
+	missing := strings.Contains(err.Error(), "google: could not find default credentials.")
+	invalidGrant := errors.As(err, &exchangeErr) && exchangeErr.ErrorCode == "invalid_grant"
+	if !missing && !invalidGrant {
+		return nil, err
+	}
+
+	if !interactive {
+		return nil, fmt.Errorf("run rekey enroll in a terminal to sign in to Google: %w", err)
+	}
+
+	cmd := exec.CommandContext(ctx, "gcloud", "auth", "application-default", "login",
+		"--scopes=openid,https://www.googleapis.com/auth/userinfo.email,"+googleCloudScope)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stderr, os.Stderr
+	if loginErr := cmd.Run(); loginErr != nil {
+		return nil, errors.Join(err, fmt.Errorf("gcloud auth application-default login: %w", loginErr))
+	}
+
+	return googleAccessToken(ctx)
+}
+
+func googleAccessToken(ctx context.Context) (*oauth2.Token, error) {
+	tokens, err := googleTokens(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	return tokens.Token()
 }
 
 func googleTokens(ctx context.Context) (oauth2.TokenSource, error) {

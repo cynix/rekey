@@ -48,44 +48,39 @@ func (args *enrollCmd) Run(configFile string) error {
 	}
 
 	ctx := context.Background()
+	var credentials StorageConfig
 	var enrollments sync.WaitGroup
-	var refreshToken string
-	var key B2Config
 	var firestoreErr, b2Err error
 
 	if storage.Firestore != nil {
 		enrollments.Go(func() {
-			refreshToken, firestoreErr = storage.Firestore.enroll(ctx, uid)
-			if firestoreErr != nil {
-				firestoreErr = fmt.Errorf("Firestore: %w", firestoreErr)
+			refreshToken, err := storage.Firestore.enroll(ctx, uid)
+			if err != nil {
+				firestoreErr = fmt.Errorf("Firestore: %w", err)
+				return
 			}
+
+			firestore := *storage.Firestore
+			firestore.RefreshToken = refreshToken
+			credentials.Firestore = &firestore
 		})
 	}
 
 	if storage.B2 != nil {
 		enrollments.Go(func() {
-			key, b2Err = storage.B2.enroll(ctx, args.Name, args.Viewer)
-			if b2Err != nil {
-				b2Err = fmt.Errorf("B2: %w", b2Err)
+			key, err := storage.B2.enroll(ctx, args.Name, args.Viewer)
+			if err != nil {
+				b2Err = fmt.Errorf("B2: %w", err)
+				return
 			}
+
+			credentials.B2 = &key
 		})
 	}
 
 	enrollments.Wait()
 
 	enrollErr := errors.Join(firestoreErr, b2Err)
-	var credentials StorageConfig
-
-	if storage.Firestore != nil && firestoreErr == nil {
-		firestore := *storage.Firestore
-		firestore.RefreshToken = refreshToken
-		credentials.Firestore = &firestore
-	}
-
-	if storage.B2 != nil && b2Err == nil {
-		credentials.B2 = &key
-	}
-
 	if credentials.Firestore == nil && credentials.B2 == nil {
 		return enrollErr
 	}

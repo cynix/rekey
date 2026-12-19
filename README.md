@@ -29,12 +29,15 @@ either service independently and reports backend failures on stderr.
    | Grant scope | Permission | Commands |
    | --- | --- | --- |
    | Project | `serviceusage.services.use` | `enroll`, `revoke`, `list` |
-   | Project | `firebaseauth.users.delete` | `revoke` |
+   | Project | `firebaseauth.users.delete` | `enroll`, `revoke` |
    | Project | `firebaseauth.users.get` | `list` |
    | `rekey-enrollment` service account | `iam.serviceAccounts.signJwt` | `enroll` |
 
-   Run `gcloud auth application-default login` as that Google account on the
-   operator workstation.
+   `rekey enroll` uses Google Application Default Credentials. In an
+   interactive terminal, it runs `gcloud auth application-default login` if
+   local credentials are missing or their refresh token is rejected. Sign in
+   as the operator's Google account. If `GOOGLE_APPLICATION_CREDENTIALS` is
+   set, `enroll` uses the specified credentials.
 3. In Firestore **Indexes**, choose **Structured** and create these two
    composite indexes for collection ID `rotations` with query scope
    **Collection**. Add the fields in the order shown.
@@ -96,10 +99,19 @@ rekey enroll nas01 --backend b2
 By default, `enroll` uses every configured backend. Use `--backend firestore`
 or `--backend b2` to select one, or repeat `--backend` to select both.
 
-`enroll` prints a YAML `storage` block to merge into the host config. For
-Firestore, it includes the project, Firebase Web API key, and refresh token.
-If only one backend succeeds, `enroll` still prints its config and exits with
-an error.
+`enroll` replaces credentials for the same host or viewer in each selected
+backend. Firestore deletes the old Firebase Authentication account before
+issuing the new refresh token. Already-issued Firebase ID tokens can remain
+valid for up to an hour. B2 creates a new key, then deletes the previous keys
+for that identity in the configured bucket. Deploy the new credentials before
+the next rotation or viewing session. Run one enrollment at a time for a given
+host or viewer.
+
+`enroll` prints a YAML `storage` block to merge into the host or viewer config.
+The Firestore block includes the project, Firebase Web API key, and refresh
+token. If only one backend succeeds, its new credentials remain valid and
+`enroll` prints its block before returning an error. After fixing the error,
+rerun `enroll` to replace the credentials again.
 The B2 host key has a `rekey-host-` name prefix and grants only `writeFiles`
 in the configured bucket under `hosts/nas01/`. All hosts in the same Firestore
 project use the same Firebase Web API key.

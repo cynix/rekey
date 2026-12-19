@@ -59,7 +59,12 @@ func (c B2Config) enroll(ctx context.Context, name string, viewer bool) (B2Confi
 		return B2Config{}, err
 	}
 
-	account, err := c.authorizeKeyAdmin(ctx, "writeKeys")
+	account, err := c.authorizeKeyAdmin(ctx, "listKeys", "writeKeys", "deleteKeys")
+	if err != nil {
+		return B2Config{}, err
+	}
+
+	oldKeys, err := c.keyIDs(ctx, account, scope, viewer)
 	if err != nil {
 		return B2Config{}, err
 	}
@@ -84,6 +89,10 @@ func (c B2Config) enroll(ctx context.Context, name string, viewer bool) (B2Confi
 		return B2Config{}, errors.New("invalid application key response")
 	}
 
+	if err := account.deleteKeys(ctx, oldKeys); err != nil {
+		return B2Config{}, err
+	}
+
 	return B2Config{KeyID: key.ID, ApplicationKey: key.Secret}, nil
 }
 
@@ -93,32 +102,41 @@ func (c B2Config) revoke(ctx context.Context, name string, viewer bool) error {
 		return err
 	}
 
-	if !viewer {
-		scope.name = ""
-	}
-
 	account, err := c.authorizeKeyAdmin(ctx, "listKeys", "deleteKeys")
 	if err != nil {
 		return err
 	}
 
-	var ids []string
-
-	err = account.listKeys(ctx, func(key b2ApplicationKey) {
-		if key.ID != "" && key.ID != c.KeyID && scope.matches(key, c.BucketID) {
-			ids = append(ids, key.ID)
-		}
-	})
+	ids, err := c.keyIDs(ctx, account, scope, viewer)
 	if err != nil {
 		return err
 	}
 
+	return account.deleteKeys(ctx, ids)
+}
+
+func (c B2Config) keyIDs(ctx context.Context, account *b2Store, scope b2KeyScope, viewer bool) ([]string, error) {
+	if !viewer {
+		scope.name = ""
+	}
+
+	var ids []string
+
+	err := account.listKeys(ctx, func(key b2ApplicationKey) {
+		if key.ID != "" && key.ID != c.KeyID && scope.matches(key, c.BucketID) {
+			ids = append(ids, key.ID)
+		}
+	})
+	return ids, err
+}
+
+func (s *b2Store) deleteKeys(ctx context.Context, ids []string) error {
+	endpoint := s.APIURL + b2API + "b2_delete_key"
 	var errs []error
-	endpoint := account.APIURL + b2API + "b2_delete_key"
 
 	for _, id := range ids {
 		body := map[string]string{"applicationKeyId": id}
-		if err := jsonRequest(ctx, http.MethodPost, endpoint, account.header, body, nil); err != nil {
+		if err := jsonRequest(ctx, http.MethodPost, endpoint, s.header, body, nil); err != nil {
 			errs = append(errs, fmt.Errorf("delete application key %q: %w", id, err))
 		}
 	}
