@@ -52,9 +52,14 @@ func (args *geliCmd) Run(configFile string) error {
 		return err
 	}
 
-	return rotation.RunWithLock(context.Background(), "geli", func(applier Applier) error {
+	if err := rotation.RunWithLock(context.Background(), "geli", func(applier Applier) error {
 		return applyGELI(applier, providers, config.GELI.Index)
-	})
+	}); err != nil {
+		return err
+	}
+
+	fmt.Println("GELI passphrase rotated successfully.")
+	return nil
 }
 
 func applyGELI(applier Applier, providers []string, index int) error {

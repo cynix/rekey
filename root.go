@@ -23,7 +23,12 @@ func (*rootCmd) Run(configFile string) error {
 		return err
 	}
 
-	return rotation.RunWithLock(context.Background(), "root", func(applier Applier) error {
+	if err := rotation.RunWithLock(context.Background(), "root", func(applier Applier) error {
 		return applier.ViaStdin("passwd", "root")
-	})
+	}); err != nil {
+		return err
+	}
+
+	fmt.Println("Root password rotated successfully.")
+	return nil
 }
