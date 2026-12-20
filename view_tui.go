@@ -31,6 +31,7 @@ type rotationView struct {
 	pending         int
 	paging          bool
 	fallbackChecked bool
+	exitErr         error
 
 	rows          []*RotationCandidate
 	selected      *RotationCandidate
@@ -87,7 +88,7 @@ func (args *viewCmd) interactive(ctx context.Context, storage StorageConfig, dec
 	}))
 
 	_, err := program.Run()
-	return err
+	return errors.Join(err, model.exitErr)
 }
 
 func (m *rotationView) Init() tea.Cmd {
@@ -178,7 +179,21 @@ func (m *rotationView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		m.paging = false
 
-		if m.selected == nil && len(m.rows) != 0 {
+		if len(m.rows) == 0 {
+			for _, source := range m.sources {
+				if source.err != nil {
+					m.exitErr = errors.Join(m.exitErr, fmt.Errorf("%s: %w", source.name, source.err))
+				}
+			}
+
+			if m.exitErr == nil {
+				m.exitErr = fmt.Errorf("no %s rotations found for %q", m.kind, m.host)
+			}
+
+			return m, tea.Quit
+		}
+
+		if m.selected == nil {
 			m.selected = m.rows[len(m.rows)-1]
 		}
 
@@ -338,6 +353,10 @@ func (terminalCall) SetStdout(io.Writer) {}
 func (terminalCall) SetStderr(io.Writer) {}
 
 func (m *rotationView) View() tea.View {
+	if m.exitErr != nil {
+		return tea.NewView("")
+	}
+
 	lines := []string{m.host + " / " + m.kind, ""}
 	showPager := len(m.rows) > 0 && (m.paging || (m.pending == 0 && m.hasMore()))
 	var notices []string
@@ -350,10 +369,6 @@ func (m *rotationView) View() tea.View {
 		if source.err != nil {
 			notices = append(notices, viewWarning.Styled(source.name+": "+terminalText(source.err.Error())))
 		}
-	}
-
-	if len(notices) == 0 && len(m.rows) == 0 {
-		notices = append(notices, "No rotations found")
 	}
 
 	var body []string

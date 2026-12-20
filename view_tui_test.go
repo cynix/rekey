@@ -128,6 +128,60 @@ func TestRotationViewStreamsAndPages(t *testing.T) {
 	}
 }
 
+func TestRotationViewQuitsWhenNoRotationsAreFound(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		withRow   bool
+		lookupErr error
+		wantError string
+	}{
+		{"empty", false, nil, `no root rotations found for "nas01"`},
+		{"lookup failure", false, errors.New("query failed"), "B2: query failed"},
+		{"later backend has a row", true, nil, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			model := &rotationView{
+				ctx: t.Context(), host: "nas01", kind: "root", pending: 2,
+				messages: make(chan tea.Msg, 1),
+				sources:  []viewSource{{namedBackend: namedBackend{name: "Firestore"}}, {namedBackend: namedBackend{name: "B2"}}},
+			}
+			last := viewPageDone{index: 1, source: model.sources[1]}
+			last.source.err = tt.lookupErr
+			model.messages <- last
+
+			_, cmd := model.Update(viewPageDone{index: 0, source: model.sources[0]})
+			if cmd == nil || model.exitErr != nil {
+				t.Fatal("the first empty response stopped the lookup")
+			}
+			if _, ok := cmd().(viewPageDone); !ok {
+				t.Fatal("the model did not wait for the remaining backend")
+			}
+
+			if tt.withRow {
+				model.Update(viewRecord{index: 1, record: RotationRecord{ID: "20231114T221323.000000000Z-a", Kind: "root"}})
+			}
+
+			_, cmd = model.Update(last)
+			if tt.withRow {
+				if cmd != nil || model.exitErr != nil || len(model.rows) != 1 {
+					t.Fatal("the viewer did not stay open for the later backend's row")
+				}
+				return
+			}
+
+			if cmd == nil {
+				t.Fatal("the viewer did not quit after an empty lookup")
+			}
+			if _, ok := cmd().(tea.QuitMsg); !ok {
+				t.Fatal("the viewer did not issue a quit command")
+			}
+			if model.exitErr == nil || model.exitErr.Error() != tt.wantError || model.View().Content != "" {
+				t.Fatalf("empty viewer left content on screen or returned the wrong error: %v", model.exitErr)
+			}
+		})
+	}
+}
+
 func TestRotationViewLayout(t *testing.T) {
 	model := &rotationView{
 		host: "nas01", kind: "root", width: 80, height: 24,
